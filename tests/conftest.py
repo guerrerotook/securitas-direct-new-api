@@ -1,5 +1,6 @@
 """Shared fixtures for the Verisure OWA HA integration tests."""
 
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -89,6 +90,38 @@ def pytest_collection_modifyitems(
         uses_mock_server = "mock_server" in getattr(item, "fixturenames", ())
         if file_cache[path] or uses_mock_server:
             item.add_marker(pytest.mark.integration)
+
+
+# ── DeviceInfo must not be used as a dict ─────────────────────────────────────
+#
+# HA 2026.12 made DeviceInfo a dataclass. Reading or writing it like a dict
+# still works until 2027.12, but from integration code HA only logs a warning,
+# so no test would fail. Fail any test during which HA reports it.
+
+_DEVICE_INFO_MAPPING_REPORT = "as device infos are dataclasses"
+
+
+class _DeviceInfoMappingReports(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if _DEVICE_INFO_MAPPING_REPORT in message:
+            self.messages.append(message)
+
+
+@pytest.fixture(autouse=True)
+def _no_dict_style_device_info():
+    handler = _DeviceInfoMappingReports()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+    assert not handler.messages, "\n".join(handler.messages)
 
 
 # ── JWT helpers ──────────────────────────────────────────────────────────────

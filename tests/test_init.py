@@ -133,6 +133,7 @@ from tests.conftest import (
 from tests.ha_harness import (
     MockConfigEntry,
     async_fire_time_changed,
+    device_info_fields,
 )
 from tests.test_hub import make_hub
 
@@ -359,12 +360,12 @@ class TestVerisureDevice:
     def test_device_info_structure(self):
         """device_info should return a valid DeviceInfo dict."""
         device = self._make_device(alias="MyHome", type="PREMIUM", panel="SDVFAST")
-        info = device.device_info
-        assert info["identifiers"] == {(DOMAIN, "v4_securitas_direct.123456")}  # type: ignore[typeddict-item]
-        assert info["manufacturer"] == "Verisure"  # type: ignore[typeddict-item]
-        assert info["model"] == "SDVFAST"  # type: ignore[typeddict-item]
-        assert info["hw_version"] == "PREMIUM"  # type: ignore[typeddict-item]
-        assert info["name"] == "MyHome"  # type: ignore[typeddict-item]
+        info = device_info_fields(device.device_info)
+        assert info["identifiers"] == {(DOMAIN, "v4_securitas_direct.123456")}
+        assert info["manufacturer"] == "Verisure"
+        assert info["model"] == "SDVFAST"
+        assert info["hw_version"] == "PREMIUM"
+        assert info["name"] == "MyHome"
 
 
 # ===========================================================================

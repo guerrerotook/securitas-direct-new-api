@@ -49,7 +49,7 @@ from custom_components.securitas.verisure_owa_api.models import (
     SmartLockModeStatus,
 )
 from tests.conftest import make_config_entry_data
-from tests.ha_harness import MockConfigEntry
+from tests.ha_harness import MockConfigEntry, device_info_fields
 
 # ---------------------------------------------------------------------------
 # Helper factories
@@ -840,7 +840,7 @@ class TestVerisureLockConfig:
             serial_number="SN001",
         )
         lock = make_lock(device_id="01", lock_config=config)
-        info = lock._attr_device_info
+        info = device_info_fields(lock._attr_device_info)
         assert info is not None
         assert info["identifiers"] == {
             ("securitas", "v4_securitas_direct.123456_lock_01")
@@ -854,7 +854,7 @@ class TestVerisureLockConfig:
     def test_device_info_fallback_without_config(self):
         """Lock without config falls back to installation-based device."""
         lock = make_lock(device_id="01")
-        info = lock._attr_device_info
+        info = device_info_fields(lock._attr_device_info)
         assert info is not None
         assert info["identifiers"] == {
             ("securitas", "v4_securitas_direct.123456_lock_01")
@@ -867,7 +867,7 @@ class TestVerisureLockConfig:
         """Lock with config but empty location uses installation alias."""
         config = SmartLock(res="OK", location="", family="DR")
         lock = make_lock(device_id="02", lock_config=config)
-        info = lock._attr_device_info
+        info = device_info_fields(lock._attr_device_info)
         assert info["name"] == "Home Lock 02"
         assert info["model"] == "DR"
 
@@ -876,13 +876,13 @@ class TestVerisureLockConfig:
         lock01 = make_lock(device_id="01")
         lock02 = make_lock(device_id="02")
         assert (
-            lock01._attr_device_info["identifiers"]
-            != lock02._attr_device_info["identifiers"]
+            device_info_fields(lock01._attr_device_info)["identifiers"]
+            != device_info_fields(lock02._attr_device_info)["identifiers"]
         )
         # But both link to the same parent
         assert (
-            lock01._attr_device_info["via_device"]
-            == lock02._attr_device_info["via_device"]
+            device_info_fields(lock01._attr_device_info)["via_device"]
+            == device_info_fields(lock02._attr_device_info)["via_device"]
         )
 
     def test_initial_status_unknown_defaults_to_locked(self):
@@ -965,14 +965,14 @@ class TestVerisureLockV5Schema:
         lk = make_lock(device_id="01")
         from custom_components.securitas import DOMAIN
 
-        info = lk._attr_device_info
+        info = device_info_fields(lk._attr_device_info)
         assert (DOMAIN, "v4_securitas_direct.123456_lock_01") in info["identifiers"]
 
     def test_via_device_uses_v5_schema(self):
         lk = make_lock(device_id="01")
         from custom_components.securitas import DOMAIN
 
-        info = lk._attr_device_info
+        info = device_info_fields(lk._attr_device_info)
         assert info["via_device"] == (DOMAIN, "v4_securitas_direct.123456")
 
     def test_update_lock_config_keeps_v5_schema(self):
@@ -985,7 +985,7 @@ class TestVerisureLockV5Schema:
         lk.update_lock_config(new_cfg)
         from custom_components.securitas import DOMAIN
 
-        info = lk._attr_device_info
+        info = device_info_fields(lk._attr_device_info)
         assert (DOMAIN, "v4_securitas_direct.123456_lock_02") in info["identifiers"]
         assert info["via_device"] == (DOMAIN, "v4_securitas_direct.123456")
 
@@ -1018,9 +1018,7 @@ class TestVerisureLockV5Schema:
             registry_hass=hass,
             config_entry_id=entry.entry_id,
         )
-        # via_device_id isn't a defined DeviceInfo key before HA 2026.8; read
-        # the DeviceInfo as a plain dict so the assertion type-checks on any core.
-        info = dict(lk._attr_device_info or {})
+        info = device_info_fields(lk._attr_device_info)
         assert info["via_device_id"] == parent.id
         assert "via_device" not in info
 
@@ -1058,7 +1056,7 @@ class TestVerisureLockV5Schema:
         lk.update_lock_config(
             SmartLock(location="Front", family="DANALOCK", serial_number="sn")
         )
-        info = dict(lk._attr_device_info or {})
+        info = device_info_fields(lk._attr_device_info)
         assert info["via_device_id"] == parent.id
         assert "via_device" not in info
 

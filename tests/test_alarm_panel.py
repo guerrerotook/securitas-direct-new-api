@@ -69,7 +69,7 @@ from custom_components.securitas.verisure_owa_api.models import (
     OperationStatus,
     SStatus,
 )
-from tests.ha_harness import MockConfigEntry
+from tests.ha_harness import MockConfigEntry, device_info_fields
 
 
 class TestNewArmingExceptionEventConstants:
@@ -1384,11 +1384,11 @@ class TestProperties:
     def test_device_info(self):
         """device_info contains correct manufacturer, model, and name."""
         alarm = make_alarm()
-        info = alarm._attr_device_info
-        assert info["manufacturer"] == "Verisure"  # type: ignore[typeddict-item]
-        assert info["model"] == "SDVFAST"  # type: ignore[typeddict-item]
-        assert info["name"] == "Home"  # type: ignore[typeddict-item]
-        assert info["hw_version"] == "PLUS"  # type: ignore[typeddict-item]
+        info = device_info_fields(alarm._attr_device_info)
+        assert info["manufacturer"] == "Verisure"
+        assert info["model"] == "SDVFAST"
+        assert info["name"] == "Home"
+        assert info["hw_version"] == "PLUS"
 
 
 # ===========================================================================

@@ -33,7 +33,6 @@ from homeassistant.helpers.selector import (
     CountrySelectorConfig,
     selector,
 )
-from homeassistant.helpers.typing import UNDEFINED, UndefinedType
 
 from . import (
     CONF_ADVANCED,
@@ -1097,7 +1096,6 @@ class FlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         else:
             new_data.pop(CONF_PASSWORD, None)
         new_data[CONF_REFRESH_TOKEN] = refresh_token
-        unique_id: str | UndefinedType = UNDEFINED
         if installation and switched:
             new_uid = _unique_id_for(username, installation)
             # Home Assistant reports taking another entry's ID as an
@@ -1108,10 +1106,11 @@ class FlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 )
                 is None
             ):
-                unique_id = new_uid
-        self.hass.config_entries.async_update_entry(
-            self._reauth_entry, data=new_data, unique_id=unique_id
-        )
+                self.hass.config_entries.async_update_entry(
+                    self._reauth_entry, data=new_data, unique_id=new_uid
+                )
+                return
+        self.hass.config_entries.async_update_entry(self._reauth_entry, data=new_data)
 
     async def _start_2fa_flow(
         self, errors: dict[str, str] | None = None
