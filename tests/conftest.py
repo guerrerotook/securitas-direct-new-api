@@ -2,7 +2,6 @@
 
 import logging
 import re
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -19,45 +18,12 @@ from homeassistant.const import (
 
 # ── Home Assistant must not report a deprecated name in use ───────────────────
 #
-# HA logs a warning when the integration uses a name HA has deprecated: an alias
-# or constant, or, from HA 2026.12, DeviceInfo (a dataclass since 2026.11) read
-# or written like a dict. From integration code HA only logs these reports, so
-# without this no test would fail. The handler listens from before the
-# integration is first imported below, so a report made at import time fails
-# the first test to run.
-
+# The handler listens from before the integration is first imported below, so
+# a report made at import time fails the first test to run.
 # ruff: noqa: E402 — the handler must be in place before the integration imports
+from .ha_deprecation_guard import HaDeprecationReports
 
-
-def _integration_on_stack() -> bool:
-    frame = sys._getframe()
-    while frame is not None:
-        if frame.f_globals.get("__name__", "").startswith(
-            "custom_components.securitas"
-        ):
-            return True
-        frame = frame.f_back
-    return False
-
-
-class _HaDeprecationReports(logging.Handler):
-    def __init__(self) -> None:
-        super().__init__(logging.WARNING)
-        self.reports: list[str] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        message = record.getMessage()
-        # A report made with no HA frame helper set up does not name the
-        # integration, so the call stack is checked as well.
-        if (
-            (record.name == "homeassistant" or record.name.startswith("homeassistant."))
-            and "deprecat" in message.lower()
-            and ("securitas" in message or _integration_on_stack())
-        ):
-            self.reports.append(f"{record.name}: {message}")
-
-
-_HA_DEPRECATION_REPORTS = _HaDeprecationReports()
+_HA_DEPRECATION_REPORTS = HaDeprecationReports()
 logging.getLogger().addHandler(_HA_DEPRECATION_REPORTS)
 
 
@@ -65,8 +31,7 @@ logging.getLogger().addHandler(_HA_DEPRECATION_REPORTS)
 def _no_ha_deprecation_reports():
     """Fail the test if HA reported the integration using a deprecated name."""
     yield
-    reports = list(_HA_DEPRECATION_REPORTS.reports)
-    _HA_DEPRECATION_REPORTS.reports.clear()
+    reports = _HA_DEPRECATION_REPORTS.drain()
     assert not reports, "\n".join(reports)
 
 

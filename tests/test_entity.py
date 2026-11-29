@@ -4,7 +4,7 @@ from homeassistant.helpers import device_registry as dr
 
 from custom_components.securitas import DOMAIN
 from custom_components.securitas import entity as entity_mod
-from custom_components.securitas.entity import camera_device_info
+from custom_components.securitas.entity import camera_device_info, lock_device_info
 from custom_components.securitas.verisure_owa_api.models import (
     CameraDevice,
     Installation,
@@ -135,3 +135,38 @@ def test_camera_device_info_without_hass_uses_via_device(monkeypatch):
     )
     assert info["via_device"] == (DOMAIN, "v4_securitas_direct.100001")
     assert "via_device_id" not in info
+
+
+# HA 2026.12 reports a DeviceInfo read or written like a dict with this.
+_DEVICE_INFO_AS_DICT = "as device infos are dataclasses"
+
+
+def _build_child_device_infos(hass, config_entry_id) -> None:
+    """Build the camera and lock child-device DeviceInfo."""
+    camera_device_info(
+        _make_installation(),
+        _make_camera_device(),
+        hass,
+        config_entry_id=config_entry_id,
+    )
+    lock_device_info(
+        _make_installation(),
+        "01",
+        "Front door",
+        None,
+        hass,
+        config_entry_id=config_entry_id,
+    )
+
+
+def test_child_device_info_without_hass_is_not_used_as_a_dict(caplog):
+    _build_child_device_infos(None, None)
+    assert _DEVICE_INFO_AS_DICT not in caplog.text
+
+
+async def test_child_device_info_linked_by_parent_id_is_not_used_as_a_dict(
+    hass, caplog
+):
+    _, entry_id = _register_installation_device(hass)
+    _build_child_device_infos(hass, entry_id)
+    assert _DEVICE_INFO_AS_DICT not in caplog.text
