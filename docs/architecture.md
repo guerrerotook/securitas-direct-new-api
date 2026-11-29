@@ -1157,12 +1157,12 @@ tests/
 ├── test_deprecated_card_log.py     Deprecated card, badge and chip log one warning per element and dashboard
 ├── test_domains.py                 Country-to-URL and language routing
 ├── test_entity.py                  Shared entity helpers in entity.py
-├── test_ha_deprecation_guard.py    Which HA reports the deprecation guard records
-├── test_ha_deprecations.py         Importing every module, in a fresh process, logs no HA deprecation report
 ├── test_event.py                   Activity `event` entity
 ├── test_events.py                  Activity-timeline event-bus helper
 ├── test_exceptions.py              Exception hierarchy, log_detail, and classifying auth failures
 ├── test_execute_request.py         generate_uuid helper
+├── test_ha_deprecation_guard.py    Which HA reports the deprecation guard records
+├── test_ha_deprecations.py         Importing every module, in a fresh process, logs no HA deprecation report
 ├── test_ha_platforms.py            Sensor and lock entities
 ├── test_helpers.py                 VerisureOwaClient helpers: token decoding, response data extraction, `_poll_operation` retries, refresh-error handling, logout token clearing
 ├── test_http_transport.py          HttpTransport: POST, retries, WAF detection, JSON parsing
@@ -1187,7 +1187,7 @@ tests/
 ### Key fixtures (`conftest.py`)
 
 **Guard:**
-- `_no_ha_deprecation_reports` (autouse) — fails a test during which a `homeassistant` logger reported the integration using a deprecated HA name: a warning mentioning a deprecation that names the `securitas` domain exactly, or that was raised while the integration's own code was running. A report made while the integration is imported fails the first test to run; one logged after a test ends fails the next test. The handler is `HaDeprecationReports` in `tests/ha_deprecation_guard.py`.
+- `_no_ha_deprecation_reports` (autouse) — fails a test during which Home Assistant reported the integration using a deprecated HA name. A warning logged by HA that mentions a deprecation counts when it names `securitas` as the integration at fault (exactly, not `securitas_direct`), or, when it names no integration, when the integration's own code was running. A report HA attributes to another integration never counts. A report made when `conftest.py` or a collected test file first imports a module fails the first test to run; a module no collected test imports is covered only by `test_ha_deprecations.py`. A report logged after a test ends fails the next test, and one logged after the last test ends is not checked. The handler is `HaDeprecationReports` in `tests/ha_deprecation_guard.py`.
 
 **API client fixtures:**
 - `api` — A real `VerisureOwaClient` instance configured with test credentials (`test@example.com`, country `ES`). Uses a `MagicMock` for the `HttpTransport` so no real network calls are made.

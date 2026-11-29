@@ -141,22 +141,24 @@ def test_camera_device_info_without_hass_uses_via_device(monkeypatch):
 _DEVICE_INFO_AS_DICT = "as device infos are dataclasses"
 
 
-def _build_child_device_infos(hass, config_entry_id) -> None:
+def _build_child_device_infos(hass, config_entry_id) -> list:
     """Build the camera and lock child-device DeviceInfo."""
-    camera_device_info(
-        _make_installation(),
-        _make_camera_device(),
-        hass,
-        config_entry_id=config_entry_id,
-    )
-    lock_device_info(
-        _make_installation(),
-        "01",
-        "Front door",
-        None,
-        hass,
-        config_entry_id=config_entry_id,
-    )
+    return [
+        camera_device_info(
+            _make_installation(),
+            _make_camera_device(),
+            hass,
+            config_entry_id=config_entry_id,
+        ),
+        lock_device_info(
+            _make_installation(),
+            "01",
+            "Front door",
+            None,
+            hass,
+            config_entry_id=config_entry_id,
+        ),
+    ]
 
 
 def test_child_device_info_without_hass_is_not_used_as_a_dict(caplog):
@@ -167,6 +169,9 @@ def test_child_device_info_without_hass_is_not_used_as_a_dict(caplog):
 async def test_child_device_info_linked_by_parent_id_is_not_used_as_a_dict(
     hass, caplog
 ):
-    _, entry_id = _register_installation_device(hass)
-    _build_child_device_infos(hass, entry_id)
+    parent, entry_id = _register_installation_device(hass)
+    infos = _build_child_device_infos(hass, entry_id)
+    if entity_mod._SUPPORTS_VIA_DEVICE_ID:
+        for info in infos:
+            assert device_info_fields(info)["via_device_id"] == parent.id
     assert _DEVICE_INFO_AS_DICT not in caplog.text

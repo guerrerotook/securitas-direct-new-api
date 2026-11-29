@@ -39,9 +39,10 @@ def _installation_link(
 ) -> dict[str, Any]:
     """Return the DeviceInfo field that points a child at its installation.
 
-    `via_device_id` when the parent is already registered and the core accepts
-    it; otherwise `via_device`, which links the child exactly as before (first
-    setup, no config-entry context, or HA < 2026.8).
+    `via_device_id` when the core accepts it (HA 2026.8 or newer) and the parent
+    is found in the registry for this config entry; otherwise `via_device`,
+    which links the child exactly as before (first setup, no config-entry
+    context, or HA < 2026.8).
 
     Returned as keyword arguments because DeviceInfo is a dict on older cores
     and a dataclass on newer ones, where setting a field by key is deprecated

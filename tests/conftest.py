@@ -18,8 +18,10 @@ from homeassistant.const import (
 
 # ── Home Assistant must not report a deprecated name in use ───────────────────
 #
-# The handler listens from before the integration is first imported below, so
-# a report made at import time fails the first test to run.
+# The handler listens from before the integration is first imported below. A
+# report made when this file or a collected test file first imports a module
+# fails the first test to run; a module no collected test imports is covered
+# only by test_ha_deprecations.py.
 # ruff: noqa: E402 — the handler must be in place before the integration imports
 from .ha_deprecation_guard import HaDeprecationReports
 
