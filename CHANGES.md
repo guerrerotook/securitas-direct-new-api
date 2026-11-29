@@ -4,6 +4,10 @@ Most recent at the top.  For changes prior to v5, see [the GitHub release notes]
 
 ## v5.13.0
 
+### Fixed
+
+- **Warnings about Verisure OWA in the Home Assistant log on Home Assistant 2026.12** ([#668](https://github.com/guerrerotook/securitas-direct-new-api/pull/668)): Home Assistant 2026.12 changes how integrations describe their devices, and retires a value Verisure OWA used when you sign in again. Verisure OWA used the old ways, so Home Assistant logged warnings asking you to report it to the integration's author, and they would have stopped working in Home Assistant 2027.12. It now uses the new ways, and works the same on older versions.
+
 ## v5.12.0
 
 ### Fixed
