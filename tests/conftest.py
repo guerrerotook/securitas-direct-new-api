@@ -2,6 +2,7 @@
 
 import logging
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -15,6 +16,59 @@ from homeassistant.const import (
     CONF_UNIQUE_ID,
     CONF_USERNAME,
 )
+
+# ── Home Assistant must not report a deprecated name in use ───────────────────
+#
+# HA logs a warning when the integration uses a name HA has deprecated: an alias
+# or constant, or, from HA 2026.12, DeviceInfo (a dataclass since 2026.11) read
+# or written like a dict. From integration code HA only logs these reports, so
+# without this no test would fail. The handler listens from before the
+# integration is first imported below, so a report made at import time fails
+# the first test to run.
+
+# ruff: noqa: E402 — the handler must be in place before the integration imports
+
+
+def _integration_on_stack() -> bool:
+    frame = sys._getframe()
+    while frame is not None:
+        if frame.f_globals.get("__name__", "").startswith(
+            "custom_components.securitas"
+        ):
+            return True
+        frame = frame.f_back
+    return False
+
+
+class _HaDeprecationReports(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.reports: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        # A report made with no HA frame helper set up does not name the
+        # integration, so the call stack is checked as well.
+        if (
+            (record.name == "homeassistant" or record.name.startswith("homeassistant."))
+            and "deprecat" in message.lower()
+            and ("securitas" in message or _integration_on_stack())
+        ):
+            self.reports.append(f"{record.name}: {message}")
+
+
+_HA_DEPRECATION_REPORTS = _HaDeprecationReports()
+logging.getLogger().addHandler(_HA_DEPRECATION_REPORTS)
+
+
+@pytest.fixture(autouse=True)
+def _no_ha_deprecation_reports():
+    """Fail the test if HA reported the integration using a deprecated name."""
+    yield
+    reports = list(_HA_DEPRECATION_REPORTS.reports)
+    _HA_DEPRECATION_REPORTS.reports.clear()
+    assert not reports, "\n".join(reports)
+
 
 from custom_components.securitas import (
     CONF_CODE_ARM_REQUIRED,
@@ -90,38 +144,6 @@ def pytest_collection_modifyitems(
         uses_mock_server = "mock_server" in getattr(item, "fixturenames", ())
         if file_cache[path] or uses_mock_server:
             item.add_marker(pytest.mark.integration)
-
-
-# ── DeviceInfo must not be used as a dict ─────────────────────────────────────
-#
-# HA 2026.12 made DeviceInfo a dataclass. Reading or writing it like a dict
-# still works until 2027.12, but from integration code HA only logs a warning,
-# so no test would fail. Fail any test during which HA reports it.
-
-_DEVICE_INFO_MAPPING_REPORT = "as device infos are dataclasses"
-
-
-class _DeviceInfoMappingReports(logging.Handler):
-    def __init__(self) -> None:
-        super().__init__(logging.WARNING)
-        self.messages: list[str] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        message = record.getMessage()
-        if _DEVICE_INFO_MAPPING_REPORT in message:
-            self.messages.append(message)
-
-
-@pytest.fixture(autouse=True)
-def _no_dict_style_device_info():
-    handler = _DeviceInfoMappingReports()
-    root = logging.getLogger()
-    root.addHandler(handler)
-    try:
-        yield
-    finally:
-        root.removeHandler(handler)
-    assert not handler.messages, "\n".join(handler.messages)
 
 
 # ── JWT helpers ──────────────────────────────────────────────────────────────
