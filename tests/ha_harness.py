@@ -29,7 +29,7 @@ __all__ = [
 def device_info_fields(info: Any) -> dict[str, Any]:
     """Return the fields a DeviceInfo sets, without HA's deprecated dict access.
 
-    DeviceInfo is a dict before HA 2026.12 and a dataclass from then on.
+    DeviceInfo is a dict on older cores and a dataclass from HA 2026.11.
     """
     as_dict = getattr(info, "as_dict", None)
     return as_dict() if as_dict is not None else dict(info)

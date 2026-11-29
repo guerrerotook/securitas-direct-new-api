@@ -358,7 +358,7 @@ class TestVerisureDevice:
         assert device.postal_code == "08001"
 
     def test_device_info_structure(self):
-        """device_info should return a valid DeviceInfo dict."""
+        """device_info should return a valid DeviceInfo."""
         device = self._make_device(alias="MyHome", type="PREMIUM", panel="SDVFAST")
         info = device_info_fields(device.device_info)
         assert info["identifiers"] == {(DOMAIN, "v4_securitas_direct.123456")}

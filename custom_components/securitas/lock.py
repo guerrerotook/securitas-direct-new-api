@@ -176,7 +176,7 @@ class VerisureLock(  # type: ignore[override]
         )
 
         # Override device_info: each lock gets its own device, linked to the
-        # installation device (via_device_id on HA >= 2026.8, else via_device).
+        # installation device.
         self._attr_device_info = lock_device_info(
             installation,
             device_id,

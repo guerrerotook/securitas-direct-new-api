@@ -803,7 +803,7 @@ Sentinel sensors are discovered during setup by scanning services for ones whose
 
 `VerisureLock` controls DOORLOCK services. Uses `CoordinatorEntity[LockCoordinator]`. Supports multiple locks per installation — each lock is identified by a `device_id` (extracted from the API response, defaults to `"01"`).
 
-**Discovery:** Locks are discovered in the background task (`_async_discover_devices`). When a DOORLOCK service is found, `get_lock_modes()` returns all known lock devices. For each lock, `get_lock_config(device_id)` is called to fetch metadata from the `xSGetSmartlockConfig` API response (location name, serial number, device family). Each lock creates a separate HA device with `via_device` linking to the installation device as parent; name, model, and serial number in the `DeviceInfo` come from the config response. If the config fetch fails, the lock still works but falls back to using the installation alias as the device name with no serial number or model. A deferred retry schedule (60s, 120s, 300s) attempts to fetch config later. One `VerisureLock` entity is created per device. Unique IDs follow the format `v4_securitas_direct.{number}_lock_{device_id}`.
+**Discovery:** Locks are discovered in the background task (`_async_discover_devices`). When a DOORLOCK service is found, `get_lock_modes()` returns all known lock devices. For each lock, `get_lock_config(device_id)` is called to fetch metadata from the `xSGetSmartlockConfig` API response (location name, serial number, device family). Each lock creates a separate HA device linked to the installation device as parent (via `via_device_id` once the parent is registered on HA 2026.8 or newer, otherwise via `via_device`); name, model, and serial number in the `DeviceInfo` come from the config response. If the config fetch fails, the lock still works but falls back to using the installation alias as the device name with no serial number or model. A deferred retry schedule (60s, 120s, 300s) attempts to fetch config later. One `VerisureLock` entity is created per device. Unique IDs follow the format `v4_securitas_direct.{number}_lock_{device_id}`.
 
 **Lock states** (string codes from the API):
 - `"1"` = unlocked
@@ -839,7 +839,7 @@ Two camera entity types per discovered camera, both using `CoordinatorEntity[Cam
 
 - **`VerisureCameraFull`** — Shows the sharpest image of the latest photo. `async_camera_image()` returns `self.coordinator.data.full_images[zone_id]` when `full_image_signals[zone_id]` says it shows the latest thumbnail's photo, or the thumbnail names no photo; otherwise the thumbnail, then an older full image, then a placeholder JPEG.
 
-Both entities are grouped under a per-camera child device (via `camera_device_info()`), linked to the installation device as parent via `via_device`.
+Both entities are grouped under a per-camera child device (via `camera_device_info()`), linked to the installation device as parent (via `via_device_id` once the parent is registered on HA 2026.8 or newer, otherwise via `via_device`).
 
 **Discovery:** Cameras are discovered in the background task. `get_camera_devices()` returns devices of type `"QR"` (Italy and some regions), `"YR"` (PIR cameras, Spain), `"YP"` (perimetral exterior, deviceType 103), `"QP"` (perimetral exterior, deviceType 107), or `"XR"` (its RequestImages sends only the camera code, with no deviceType, mediaType or resolution). For each device a `VerisureCamera` + `VerisureCameraFull` + `VerisureCaptureButton` are created using stored `async_add_entities` callbacks. The buttons are constructed with a `camera_entity=<thumbnail_entity>` reference so their deprecated `async_press` can delegate directly to `camera_entity.async_manual_capture()` instead of doing a runtime entity-id lookup. Devices with `isActive: null` are treated as active (only `isActive: False` is filtered out). YR and XR devices have `zoneId: null` in the API; zone_id falls back to the device type plus the two-digit code (e.g. `XR01`), or to the device `id` field when the code is not a number.
 
@@ -1182,6 +1182,9 @@ tests/
 ```
 
 ### Key fixtures (`conftest.py`)
+
+**Guard:**
+- `_no_ha_deprecation_reports` (autouse) — fails a test during which a `homeassistant` logger reported the integration using a deprecated HA name. A report made while the integration is imported fails the first test to run.
 
 **API client fixtures:**
 - `api` — A real `VerisureOwaClient` instance configured with test credentials (`test@example.com`, country `ES`). Uses a `MagicMock` for the `HttpTransport` so no real network calls are made.

@@ -43,9 +43,9 @@ def _installation_link(
     it; otherwise `via_device`, which links the child exactly as before (first
     setup, no config-entry context, or HA < 2026.8).
 
-    Returned as keyword arguments because HA 2026.12 made DeviceInfo a
-    dataclass: setting a field by key still works but is deprecated, and on
-    older cores DeviceInfo is a dict with no attributes to set.
+    Returned as keyword arguments because DeviceInfo is a dict on older cores
+    and a dataclass on newer ones, where setting a field by key is deprecated
+    (reported from HA 2026.12).
     """
     parent = (DOMAIN, f"v4_securitas_direct.{installation.number}")
     if _SUPPORTS_VIA_DEVICE_ID and hass is not None and config_entry_id is not None:
