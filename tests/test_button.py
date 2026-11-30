@@ -14,6 +14,7 @@ from tests.conftest import (
     make_securitas_hub_mock,
     setup_integration_data,
 )
+from tests.ha_harness import device_info_fields
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -64,12 +65,12 @@ class TestVerisureRefreshButtonInit:
     def test_device_info_identifiers(self):
         """device_info contains correct identifiers, manufacturer, and model."""
         button = make_button()
-        info = button._attr_device_info
-        assert (DOMAIN, "v4_securitas_direct.123456") in info["identifiers"]  # type: ignore[typeddict-item]
-        assert info["manufacturer"] == "Verisure"  # type: ignore[typeddict-item]
-        assert info["model"] == "SDVFAST"  # type: ignore[typeddict-item]
-        assert info["name"] == "Home"  # type: ignore[typeddict-item]
-        assert info["hw_version"] == "PLUS"  # type: ignore[typeddict-item]
+        info = device_info_fields(button._attr_device_info)
+        assert (DOMAIN, "v4_securitas_direct.123456") in info["identifiers"]
+        assert info["manufacturer"] == "Verisure"
+        assert info["model"] == "SDVFAST"
+        assert info["name"] == "Home"
+        assert info["hw_version"] == "PLUS"
 
     def test_stores_client_reference(self):
         """Button stores the client (VerisureHub) reference."""

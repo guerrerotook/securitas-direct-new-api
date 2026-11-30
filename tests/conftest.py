@@ -1,5 +1,6 @@
 """Shared fixtures for the Verisure OWA HA integration tests."""
 
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,6 +15,27 @@ from homeassistant.const import (
     CONF_UNIQUE_ID,
     CONF_USERNAME,
 )
+
+# ── Home Assistant must not report a deprecated name in use ───────────────────
+#
+# The handler listens from before the integration is first imported below. A
+# report made when this file or a collected test file first imports a module
+# fails the first test to run; a module no collected test imports is covered
+# only by test_ha_deprecations.py.
+# ruff: noqa: E402 — the handler must be in place before the integration imports
+from .ha_deprecation_guard import HaDeprecationReports
+
+_HA_DEPRECATION_REPORTS = HaDeprecationReports()
+logging.getLogger().addHandler(_HA_DEPRECATION_REPORTS)
+
+
+@pytest.fixture(autouse=True)
+def _no_ha_deprecation_reports():
+    """Fail the test if HA reported the integration using a deprecated name."""
+    yield
+    reports = _HA_DEPRECATION_REPORTS.drain()
+    assert not reports, "\n".join(reports)
+
 
 from custom_components.securitas import (
     CONF_CODE_ARM_REQUIRED,

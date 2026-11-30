@@ -4,6 +4,7 @@ import base64
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.helpers.device_registry import DeviceInfo
 
 from custom_components.securitas import DOMAIN
 from custom_components.securitas.coordinators import CameraCoordinator, CameraData
@@ -13,29 +14,30 @@ from custom_components.securitas.verisure_owa_api.models import (
     CameraDevice,
     ThumbnailResponse,
 )
+from tests.ha_harness import Undefined, device_info_fields
 
 
 class TestCameraDeviceInfo:
     def test_identifiers_include_zone_id(self, installation, camera_device):
-        info = camera_device_info(installation, camera_device)
+        info = device_info_fields(camera_device_info(installation, camera_device))
         assert (DOMAIN, "v4_securitas_direct.2654190_camera_QR10") in info[
             "identifiers"
         ]
 
     def test_name_is_camera_device_name(self, installation, camera_device):
-        info = camera_device_info(installation, camera_device)
+        info = device_info_fields(camera_device_info(installation, camera_device))
         assert info["name"] == "Salon"
 
     def test_manufacturer(self, installation, camera_device):
-        info = camera_device_info(installation, camera_device)
+        info = device_info_fields(camera_device_info(installation, camera_device))
         assert info["manufacturer"] == "Verisure"
 
     def test_model(self, installation, camera_device):
-        info = camera_device_info(installation, camera_device)
+        info = device_info_fields(camera_device_info(installation, camera_device))
         assert info["model"] == "Camera"
 
     def test_via_device_points_to_installation(self, installation, camera_device):
-        info = camera_device_info(installation, camera_device)
+        info = device_info_fields(camera_device_info(installation, camera_device))
         assert info["via_device"] == (DOMAIN, "v4_securitas_direct.2654190")
 
 
@@ -115,7 +117,8 @@ class TestVerisureCamera:
 
         mock_coordinator.config_entry = MagicMock(entry_id="entry-1")
         with patch(
-            "custom_components.securitas.camera.camera_device_info", return_value={}
+            "custom_components.securitas.camera.camera_device_info",
+            return_value=DeviceInfo(),
         ) as build_device_info:
             VerisureCamera(mock_coordinator, mock_hub, installation, camera_device)
 
@@ -138,12 +141,10 @@ class TestVerisureCamera:
         self, mock_coordinator, mock_hub, installation, camera_device
     ):
         """Camera is the primary entity of its device -- no name suffix is set."""
-        from homeassistant.helpers.typing import UNDEFINED
-
         from custom_components.securitas.camera import VerisureCamera
 
         cam = VerisureCamera(mock_coordinator, mock_hub, installation, camera_device)
-        assert cam.name is UNDEFINED
+        assert cam.name is Undefined
 
     def test_should_not_poll(
         self, mock_coordinator, mock_hub, installation, camera_device
@@ -276,7 +277,7 @@ class TestVerisureCamera:
         from custom_components.securitas.camera import VerisureCamera
 
         cam = VerisureCamera(mock_coordinator, mock_hub, installation, camera_device)
-        info = cam.device_info
+        info = device_info_fields(cam.device_info)
         assert (DOMAIN, "v4_securitas_direct.2654190_camera_QR10") in info[
             "identifiers"
         ]
@@ -533,7 +534,7 @@ class TestVerisureCaptureButton:
         from custom_components.securitas.button import VerisureCaptureButton
 
         btn = VerisureCaptureButton(mock_hub, installation, camera_device)
-        info = btn.device_info
+        info = device_info_fields(btn.device_info)
         assert (DOMAIN, "v4_securitas_direct.2654190_camera_QR10") in info[
             "identifiers"
         ]
@@ -547,7 +548,8 @@ class TestVerisureCaptureButton:
         camera_entity = MagicMock()
         camera_entity.coordinator.config_entry.entry_id = "entry-1"
         with patch(
-            "custom_components.securitas.button.camera_device_info", return_value={}
+            "custom_components.securitas.button.camera_device_info",
+            return_value=DeviceInfo(),
         ) as build_device_info:
             VerisureCaptureButton(
                 mock_hub,
@@ -770,12 +772,13 @@ class TestVerisureCameraFull:
         )
 
         assert (
-            thumb_cam.device_info["identifiers"] == full_cam.device_info["identifiers"]
+            device_info_fields(thumb_cam.device_info)["identifiers"]
+            == device_info_fields(full_cam.device_info)["identifiers"]
         )
         assert (
             DOMAIN,
             "v4_securitas_direct.2654190_camera_QR10",
-        ) in full_cam.device_info["identifiers"]
+        ) in device_info_fields(full_cam.device_info)["identifiers"]
 
     def test_handle_coordinator_update_rotates_token(
         self, mock_coordinator, mock_hub, installation, camera_device

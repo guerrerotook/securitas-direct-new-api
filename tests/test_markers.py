@@ -27,6 +27,7 @@ EXPECTED_INTEGRATION_FILES = frozenset(
         "test_deprecated_card_log.py",
         "test_entity.py",
         "test_event.py",
+        "test_ha_deprecation_guard.py",
         "test_ha_platforms.py",
         "test_hub.py",
         "test_init.py",

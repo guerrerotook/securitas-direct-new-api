@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -32,37 +32,37 @@ _SUPPORTS_VIA_DEVICE_ID: bool = (
 )
 
 
-def _link_to_installation(
-    info: DeviceInfo,
+def _installation_link(
     installation: Installation,
     hass: HomeAssistant | None,
     config_entry_id: str | None,
-) -> None:
-    """Point a child DeviceInfo at its installation parent, version-safely.
+) -> dict[str, Any]:
+    """Return the DeviceInfo field that points a child at its installation.
 
-    On HA >= 2026.8 the deprecated `via_device` identifier tuple is replaced
-    by `via_device_id`, resolved through HA's config-entry-aware helper. When
-    the parent isn't registered yet (e.g. first setup, before the installation
-    device exists)
-    or its config-entry context is unavailable, we fall back to `via_device`
-    so HA links the child exactly as before — no behaviour change. On older cores
-    `via_device_id` isn't accepted, so `via_device` is always used.
+    `via_device_id` when the core accepts it (HA 2026.8 or newer) and the parent
+    is found in the registry for this config entry; otherwise `via_device`,
+    which links the child exactly as before (first setup, no `hass` or
+    config-entry context, or HA < 2026.8).
+
+    Returned as keyword arguments because DeviceInfo is a dict on older cores
+    and a dataclass on newer ones, where setting a field by key is deprecated
+    (reported from HA 2026.12).
     """
     parent = (DOMAIN, f"v4_securitas_direct.{installation.number}")
     if _SUPPORTS_VIA_DEVICE_ID and hass is not None and config_entry_id is not None:
         get_device_id = getattr(dr, "async_get_device_id_by_identifier", None)
         if get_device_id is not None:
             try:
-                info["via_device_id"] = get_device_id(  # type: ignore[typeddict-unknown-key]
-                    hass,
-                    parent,
-                    config_entry_id=config_entry_id,
-                )
+                return {
+                    "via_device_id": get_device_id(
+                        hass,
+                        parent,
+                        config_entry_id=config_entry_id,
+                    )
+                }
             except ValueError:
                 pass
-            else:
-                return
-    info["via_device"] = parent  # type: ignore[typeddict-unknown-key]
+    return {"via_device": parent}
 
 
 def securitas_device_info(installation: Installation) -> DeviceInfo:
@@ -84,7 +84,7 @@ def camera_device_info(
     config_entry_id: str | None = None,
 ) -> DeviceInfo:
     """Build DeviceInfo for a per-camera child device."""
-    info = DeviceInfo(
+    return DeviceInfo(
         identifiers={
             (
                 DOMAIN,
@@ -94,9 +94,8 @@ def camera_device_info(
         name=camera_device.name,
         manufacturer="Verisure",
         model="Camera",
+        **_installation_link(installation, hass, config_entry_id),
     )
-    _link_to_installation(info, installation, hass, config_entry_id)
-    return info
 
 
 def lock_device_info(
@@ -109,7 +108,7 @@ def lock_device_info(
     config_entry_id: str | None = None,
 ) -> DeviceInfo:
     """Build DeviceInfo for a per-lock child device linked to the installation."""
-    info = DeviceInfo(
+    return DeviceInfo(
         identifiers={
             (DOMAIN, f"v4_securitas_direct.{installation.number}_lock_{device_id}")
         },
@@ -121,9 +120,8 @@ def lock_device_info(
             if lock_config and lock_config.serial_number
             else None
         ),
+        **_installation_link(installation, hass, config_entry_id),
     )
-    _link_to_installation(info, installation, hass, config_entry_id)
-    return info
 
 
 class VerisureEntity(Entity):
