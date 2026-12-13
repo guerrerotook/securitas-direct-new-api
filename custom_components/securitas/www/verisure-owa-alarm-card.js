@@ -26,7 +26,7 @@ import {
   autoForceActive,
   readAutoForce,
   writeAutoForce,
-} from "./verisure-owa-arm-exception.js?v=e76167ff-5.13.0";
+} from "./verisure-owa-arm-exception.js?v=c274630d-5.13.0";
 import {
   _t,
   STATE_CFG,
@@ -47,7 +47,7 @@ import {
   deprecationNoticeDismissed,
   dismissDeprecationNotice,
   reportDeprecatedElement,
-} from "./verisure-owa-alarm-shared.js?v=e1413bda-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=af7fabdf-5.13.0";
 
 // Re-export the public helper API so existing imports of these names from
 // this module keep working.
@@ -57,7 +57,7 @@ export {
   ARM_ACTIONS,
   defaultArmState,
   alarmEntitySuggestion,
-} from "./verisure-owa-alarm-shared.js?v=e1413bda-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=af7fabdf-5.13.0";
 
 // The lightweight chip/badge are defined in verisure-owa-alarm-chip.js, which
 // the integration registers as a SEPARATE Lovelace resource so the
@@ -217,8 +217,13 @@ class VerisureOwaAlarmCard extends HTMLElement {
     // freshly-appeared force-arm context is handled even on the same tick.
     this._maybeAutoForceArm(stateObj);
     const name = stateObj ? this._resolveName(stateObj) : "";
+    const detailsKey = Array.isArray(stateObj?.attributes?.arm_exception_details)
+      ? stateObj.attributes.arm_exception_details
+          .map((d) => `${d?.alias || ""}:${Array.isArray(d?.statuses) ? d.statuses.join(",") : ""}`)
+          .join(";")
+      : "";
     const stateKey = stateObj
-      ? `${stateObj.state}|${stateObj.attributes.arm_exception_active}|${stateObj.attributes.force_arm_available}|${(stateObj.attributes.arm_exceptions||[]).join(",")}|${stateObj.attributes.supported_features}|${stateObj.attributes.code_format}|${stateObj.attributes.code_arm_required}|${stateObj.attributes.waf_blocked}|${stateObj.attributes.refresh_failed}|${stateObj.attributes.auto_force_arm_enabled}|states:${this._statesFP || "*"}`
+      ? `${stateObj.state}|${stateObj.attributes.arm_exception_active}|${stateObj.attributes.force_arm_available}|${(stateObj.attributes.arm_exceptions||[]).join(",")}|${detailsKey}|${stateObj.attributes.supported_features}|${stateObj.attributes.code_format}|${stateObj.attributes.code_arm_required}|${stateObj.attributes.waf_blocked}|${stateObj.attributes.refresh_failed}|${stateObj.attributes.auto_force_arm_enabled}|states:${this._statesFP || "*"}`
       : "missing";
     const newKey = `${stateKey}|${name}`;
     if (newKey !== this._lastKey) {

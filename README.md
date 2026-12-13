@@ -663,7 +663,7 @@ Most users won't need anything below — Home Assistant's native More Info dialo
 
 ### What happens when arming is blocked
 
-The arm stops. The entity shows the state before the arm or, if an open sensor blocked a two-step arm at its second command, what the first command left (part of the alarm armed, or Disarmed when that first command was a disarm). It also gains `arm_exception_active`, `force_arm_available`, and `arm_exceptions` attributes, and a `verisure_owa_arming_exception` event fires (always, regardless of the notifications toggle). The native More Info dialog, the Tile card, the deprecated custom card, and notifications list the affected sensors. **Force Arm** is offered only when the panel explicitly permits it; on panels that prohibit forcing (observed in Spain), the warning instead tells you to close those sensors and retry.
+The arm stops. The entity shows the state before the arm or, if an exception blocked a two-step arm at its second command, what the first command left (part of the alarm armed, or Disarmed when that first command was a disarm). It also gains `arm_exception_active`, `force_arm_available`, `arm_exceptions` (deduplicated zone names), and `arm_exception_details` (grouped `{alias, device_type, statuses}` entries) attributes, and a `verisure_owa_arming_exception` event fires (always, regardless of the notifications toggle). The native More Info dialog, the Tile card, the deprecated custom card, and notifications list the affected sensors and—when non-open warnings such as low battery or supervision occur—their localized reason labels. **Force Arm** is offered only when the panel explicitly permits it; on panels that prohibit forcing (observed in Spain), the warning instead tells you to resolve the issue and retry.
 
 When force-arming is allowed, you then have ~180 seconds to either fix the underlying issue and arm normally, or force-arm from the native More Info dialog, the Tile card, the deprecated custom card, the mobile notification, the `verisure_owa.force_arm` service, or your own automation. After that the context expires and you have to retry.
 
@@ -686,7 +686,7 @@ From the deprecated alarm card, no "arm blocked" notification is sent: the card 
 | `zones` | Open zone names, e.g. `["Kitchen window", "Bedroom sensor"]`. |
 | `allow_forcing` | Whether this panel permits force-arming past the listed sensors. |
 | `details.installation` | The Verisure installation number. |
-| `details.exceptions` | Full exception list from the API (`alias`, `zone_id`, `device_type`). |
+| `details.exceptions` | Full exception list from the API (`status`, `deviceType`, `alias`, where `status` is `"0"` open, `"2"` low battery, `"4"` supervision). |
 
 ### The `verisure_owa_force_arm_expired` event
 

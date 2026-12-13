@@ -1064,3 +1064,74 @@ describe("AutoForceTickBox (the tick box shared by More Info and the Tile)", () 
     box.disconnect();
   });
 });
+
+describe("non-open arming exception details", () => {
+  it("normalizes arm_exception_details and falls back cleanly", async () => {
+    const { armExceptionDetails } =
+      await import("../../custom_components/securitas/www/verisure-owa-arm-exception.js");
+    expect(armExceptionDetails()).toEqual([]);
+    expect(armExceptionDetails({ attributes: { arm_exception_details: "invalid" } })).toEqual([]);
+    expect(
+      armExceptionDetails({
+        attributes: {
+          arm_exception_details: [
+            null,
+            { alias: "Saln1", statuses: ["battery_low", "supervision"] },
+            { statuses: [] },
+          ],
+        },
+      }),
+    ).toEqual([
+      { alias: "Saln1", statuses: ["battery_low", "supervision"] },
+      { alias: "unknown", statuses: [] },
+    ]);
+  });
+
+  it("renders localized non-open headings and reason labels for forceable and non-forceable panels", () => {
+    const alertEn = document.createElement("verisure-owa-arm-exception-alert");
+    alertEn.update({
+      hass: makeHass({ language: "en" }),
+      entityId: ENTITY,
+      stateObj: {
+        entity_id: ENTITY,
+        attributes: {
+          arm_exception_active: true,
+          force_arm_available: true,
+          arm_exceptions: ["Saln1"],
+          arm_exception_details: [
+            { alias: "Saln1", device_type: "QR", statuses: ["battery_low", "supervision"] },
+          ],
+        },
+      },
+    });
+    expect(alertEn.shadowRoot.querySelector(".force-title").textContent).toBe(
+      "Sensor exception(s) — arm anyway?",
+    );
+    expect(alertEn.shadowRoot.querySelector("li").textContent).toBe(
+      "Saln1 (Low battery, Supervision)",
+    );
+
+    const alertEs = document.createElement("verisure-owa-arm-exception-alert");
+    alertEs.update({
+      hass: makeHass({ language: "es" }),
+      entityId: ENTITY,
+      stateObj: {
+        entity_id: ENTITY,
+        attributes: {
+          arm_exception_active: true,
+          force_arm_available: false,
+          arm_exceptions: ["Saln1"],
+          arm_exception_details: [
+            { alias: "Saln1", device_type: "QR", statuses: ["battery_low", "supervision"] },
+          ],
+        },
+      },
+    });
+    expect(alertEs.shadowRoot.querySelector(".force-title").textContent).toBe(
+      "Aviso(s) en sensor(es) — resuélvalos antes de armar",
+    );
+    expect(alertEs.shadowRoot.querySelector("li").textContent).toBe(
+      "Saln1 (Batería baja, Supervisión)",
+    );
+  });
+});
