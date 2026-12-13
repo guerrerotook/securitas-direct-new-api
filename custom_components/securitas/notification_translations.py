@@ -98,6 +98,41 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
             ),
             "mobile_message": ("Force-armed, bypassing open sensor(s): {sensor_list}."),
         },
+        "arm_blocked_exceptions": {
+            "title": "Verisure: Arm blocked — sensor exception(s)",
+            "message": (
+                "Arming was blocked due to the following sensor exception(s):\n"
+                "{sensor_list}\n\n"
+                "To arm anyway, open the alarm and tap **Force Arm**."
+            ),
+            "mobile_message": (
+                "Arm blocked — sensor exception(s): {sensor_list}. Arm anyway?"
+            ),
+            "force_arm_action": "Force Arm",
+            "cancel_action": "Cancel",
+        },
+        "arm_blocked_exceptions_no_force": {
+            "title": "Verisure: Arm blocked — sensor exception(s)",
+            "message": (
+                "Arming was blocked due to the following sensor exception(s):\n"
+                "{sensor_list}\n\nResolve them before trying to arm again. This panel "
+                "does not allow force-arming past these exceptions."
+            ),
+            "mobile_message": (
+                "Arm blocked — sensor exception(s): {sensor_list}. "
+                "Resolve them and try again."
+            ),
+        },
+        "armed_with_sensor_exceptions": {
+            "title": "Verisure: Alarm force-armed",
+            "message": (
+                "The alarm was armed, bypassing these sensor exception(s):\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Force-armed, bypassing sensor exception(s): {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Verisure OWA upgrade complete",
             "message": (
@@ -198,6 +233,39 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
             "mobile_message": (
                 "Armada a la fuerza, ignorando sensor(es) abierto(s): {sensor_list}."
             ),
+        },
+        "arm_blocked_exceptions": {
+            "title": "Verisure: Armado bloqueado — aviso(s) de sensores",
+            "message": (
+                "El armado se bloqueó por los siguientes avisos en sensores:\n"
+                "{sensor_list}\n\n"
+                "Para armar de todos modos, abre la alarma y pulsa "
+                "**Forzar armado**."
+            ),
+            "mobile_message": (
+                "Armado bloqueado — avisos: {sensor_list}. ¿Armar de todos modos?"
+            ),
+            "force_arm_action": "Armar de todos modos",
+            "cancel_action": "Cancelar",
+        },
+        "arm_blocked_exceptions_no_force": {
+            "title": "Verisure: Armado bloqueado — aviso(s) de sensores",
+            "message": (
+                "El armado se bloqueó por los siguientes avisos en sensores:\n"
+                "{sensor_list}\n\nResuélvelos antes de volver a intentarlo. "
+                "Este panel no permite ignorar estas excepciones al armar."
+            ),
+            "mobile_message": (
+                "Armado bloqueado — avisos: {sensor_list}. "
+                "Resuélvelos y vuelve a intentarlo."
+            ),
+        },
+        "armed_with_sensor_exceptions": {
+            "title": "Verisure: Alarma armada a la fuerza",
+            "message": (
+                "La alarma se armó, ignorando estos avisos en sensores:\n{sensor_list}"
+            ),
+            "mobile_message": ("Armada a la fuerza, ignorando avisos: {sensor_list}."),
         },
         "migration_complete": {
             "title": "Actualización a Verisure OWA completa",
@@ -303,6 +371,42 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Armée de force, en ignorant les capteur(s) ouvert(s) : {sensor_list}."
             ),
         },
+        "arm_blocked_exceptions": {
+            "title": "Verisure : Armement bloqué — exception(s) de capteur",
+            "message": (
+                "L'armement a été bloqué en raison des exceptions suivantes :\n"
+                "{sensor_list}\n\n"
+                "Pour armer quand même, ouvrez l'alarme et appuyez sur "
+                "**Forcer l\u2019armement**."
+            ),
+            "mobile_message": (
+                "Armement bloqué — exceptions : {sensor_list}. Armer quand même ?"
+            ),
+            "force_arm_action": "Armer quand même",
+            "cancel_action": "Annuler",
+        },
+        "arm_blocked_exceptions_no_force": {
+            "title": "Verisure : Armement bloqué — exception(s) de capteur",
+            "message": (
+                "L'armement a été bloqué en raison des exceptions suivantes :\n"
+                "{sensor_list}\n\nRésolvez-les avant de réessayer. Ce panneau "
+                "ne permet pas de contourner ces exceptions lors de l'armement."
+            ),
+            "mobile_message": (
+                "Armement bloqué — exceptions : {sensor_list}. "
+                "Résolvez-les et réessayez."
+            ),
+        },
+        "armed_with_sensor_exceptions": {
+            "title": "Verisure : Alarme armée de force",
+            "message": (
+                "L'alarme a été armée en ignorant ces exceptions de capteur :\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armée de force, en ignorant les exceptions : {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Mise à niveau vers Verisure OWA terminée",
             "message": (
@@ -406,6 +510,41 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Attivato forzatamente, escludendo sensore(i) aperto(i): {sensor_list}."
             ),
         },
+        "arm_blocked_exceptions": {
+            "title": "Verisure: Attivazione bloccata — avvisi sensore",
+            "message": (
+                "L'attivazione è stata bloccata a causa dei seguenti avvisi:\n"
+                "{sensor_list}\n\n"
+                "Per attivare comunque, apri l'allarme e tocca "
+                "**Forza armamento**."
+            ),
+            "mobile_message": (
+                "Attivazione bloccata — avvisi: {sensor_list}. Attivare comunque?"
+            ),
+            "force_arm_action": "Attiva comunque",
+            "cancel_action": "Annulla",
+        },
+        "arm_blocked_exceptions_no_force": {
+            "title": "Verisure: Attivazione bloccata — avvisi sensore",
+            "message": (
+                "L'attivazione è stata bloccata a causa dei seguenti avvisi:\n"
+                "{sensor_list}\n\nRisolvili prima di riprovare. Questa "
+                "centrale non consente di ignorarli durante l'attivazione."
+            ),
+            "mobile_message": (
+                "Attivazione bloccata — avvisi: {sensor_list}. Risolvili e riprova."
+            ),
+        },
+        "armed_with_sensor_exceptions": {
+            "title": "Verisure: Allarme attivato forzatamente",
+            "message": (
+                "L'allarme è stato attivato, escludendo questi avvisi sensore:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Attivato forzatamente, escludendo avvisi: {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Aggiornamento a Verisure OWA completato",
             "message": (
@@ -505,6 +644,40 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
             "mobile_message": (
                 "Armado à força, ignorando sensor(es) aberto(s): {sensor_list}."
             ),
+        },
+        "arm_blocked_exceptions": {
+            "title": "Verisure: Armar bloqueado — exceção(ões) de sensor",
+            "message": (
+                "O armar foi bloqueado devido às seguintes exceções de sensor:\n"
+                "{sensor_list}\n\n"
+                "Para armar na mesma, abra o alarme e toque em "
+                "**Forçar armamento**."
+            ),
+            "mobile_message": (
+                "Armar bloqueado — exceções: {sensor_list}. Armar na mesma?"
+            ),
+            "force_arm_action": "Armar na mesma",
+            "cancel_action": "Cancelar",
+        },
+        "arm_blocked_exceptions_no_force": {
+            "title": "Verisure: Armar bloqueado — exceção(ões) de sensor",
+            "message": (
+                "O armar foi bloqueado devido às seguintes exceções de sensor:\n"
+                "{sensor_list}\n\nResolva-as antes de tentar novamente. "
+                "Este painel não permite ignorá-las ao armar."
+            ),
+            "mobile_message": (
+                "Armar bloqueado — exceções: {sensor_list}. "
+                "Resolva-as e tente novamente."
+            ),
+        },
+        "armed_with_sensor_exceptions": {
+            "title": "Verisure: Alarme armado à força",
+            "message": (
+                "O alarme foi armado, ignorando estas exceções de sensor:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": ("Armado à força, ignorando exceções: {sensor_list}."),
         },
         "migration_complete": {
             "title": "Atualização para Verisure OWA concluída",
@@ -607,6 +780,42 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Armado à força, desconsiderando sensor(es) aberto(s): {sensor_list}."
             ),
         },
+        "arm_blocked_exceptions": {
+            "title": "Verisure: Armar bloqueado — exceção(ões) de sensor",
+            "message": (
+                "Armar foi bloqueado devido às seguintes exceções de sensor:\n"
+                "{sensor_list}\n\n"
+                "Para armar mesmo assim, abra o alarme e toque em "
+                "**Forçar armamento**."
+            ),
+            "mobile_message": (
+                "Armar bloqueado — exceções: {sensor_list}. Armar mesmo assim?"
+            ),
+            "force_arm_action": "Forçar armado",
+            "cancel_action": "Cancelar",
+        },
+        "arm_blocked_exceptions_no_force": {
+            "title": "Verisure: Armar bloqueado — exceção(ões) de sensor",
+            "message": (
+                "Armar foi bloqueado devido às seguintes exceções de sensor:\n"
+                "{sensor_list}\n\nResolva-as antes de tentar novamente. "
+                "Este painel não permite desconsiderá-las ao armar."
+            ),
+            "mobile_message": (
+                "Armar bloqueado — exceções: {sensor_list}. "
+                "Resolva-as e tente novamente."
+            ),
+        },
+        "armed_with_sensor_exceptions": {
+            "title": "Verisure: Alarme armado à força",
+            "message": (
+                "O alarme foi armado, desconsiderando estas exceções de sensor:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armado à força, desconsiderando exceções: {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Atualização para Verisure OWA concluída",
             "message": (
@@ -706,6 +915,39 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Armada a la força, ignorant sensor(s) obert(s): {sensor_list}."
             ),
         },
+        "arm_blocked_exceptions": {
+            "title": "Verisure: Armat bloquejat — avís(os) de sensors",
+            "message": (
+                "L'armat s'ha bloquejat pels següents avisos en sensors:\n"
+                "{sensor_list}\n\n"
+                "Per armar igualment, obre l'alarma i toca **Força l\u2019armat**."
+            ),
+            "mobile_message": (
+                "Armat bloquejat — avisos: {sensor_list}. Armar igualment?"
+            ),
+            "force_arm_action": "Força l\u2019armat",
+            "cancel_action": "Cancel·la",
+        },
+        "arm_blocked_exceptions_no_force": {
+            "title": "Verisure: Armat bloquejat — avís(os) de sensors",
+            "message": (
+                "L'armat s'ha bloquejat pels següents avisos en sensors:\n"
+                "{sensor_list}\n\nResoleu-los abans de tornar-ho a provar. "
+                "Aquest panell no permet ignorar aquestes excepcions en armar."
+            ),
+            "mobile_message": (
+                "Armat bloquejat — avisos: {sensor_list}. "
+                "Resoleu-los i torna-ho a provar."
+            ),
+        },
+        "armed_with_sensor_exceptions": {
+            "title": "Verisure: Alarma armada a la força",
+            "message": (
+                "L'alarma s'ha armat, ignorant aquests avisos en sensors:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": ("Armada a la força, ignorant avisos: {sensor_list}."),
+        },
         "migration_complete": {
             "title": "Actualització a Verisure OWA completa",
             "message": (
@@ -734,3 +976,59 @@ def get_notification_strings(
     if locale is None or translation_key not in locale:
         return NOTIFICATION_TRANSLATIONS["en"].get(translation_key, {})
     return locale[translation_key]
+
+
+EXCEPTION_STATUS_TRANSLATIONS: dict[str, dict[str, str]] = {
+    "en": {
+        "open": "Open",
+        "battery_low": "Low battery",
+        "supervision": "Supervision",
+        "unknown": "Unknown",
+    },
+    "es": {
+        "open": "Abierto",
+        "battery_low": "Batería baja",
+        "supervision": "Supervisión",
+        "unknown": "Desconocido",
+    },
+    "fr": {
+        "open": "Ouvert",
+        "battery_low": "Batterie faible",
+        "supervision": "Supervision",
+        "unknown": "Inconnu",
+    },
+    "it": {
+        "open": "Aperto",
+        "battery_low": "Batteria scarica",
+        "supervision": "Supervisione",
+        "unknown": "Sconosciuto",
+    },
+    "pt": {
+        "open": "Aberto",
+        "battery_low": "Bateria fraca",
+        "supervision": "Supervisão",
+        "unknown": "Desconhecido",
+    },
+    "pt-BR": {
+        "open": "Aberto",
+        "battery_low": "Bateria fraca",
+        "supervision": "Supervisão",
+        "unknown": "Desconhecido",
+    },
+    "ca": {
+        "open": "Obert",
+        "battery_low": "Bateria baixa",
+        "supervision": "Supervisió",
+        "unknown": "Desconegut",
+    },
+}
+
+
+def get_exception_status_label(hass: HomeAssistant, status_key: str) -> str:
+    """Return the localized label for an exception status_key."""
+    locale = EXCEPTION_STATUS_TRANSLATIONS.get(
+        hass.config.language, EXCEPTION_STATUS_TRANSLATIONS["en"]
+    )
+    return locale.get(
+        status_key, EXCEPTION_STATUS_TRANSLATIONS["en"].get(status_key, status_key)
+    )

@@ -1096,9 +1096,11 @@ class TestActivityEventCategory:
     def test_arming_failed(self):
         """5xxx codes are arm attempts the panel rejected because of exceptions.
 
-        The 5xxx range mirrors the 8xx connection-success codes: 5802 maps to
-        802 (Main partial), 5824 maps to 824 (Exterior + Main partial), etc.
+        The 5xxx range mirrors the 8xx connection-success codes: 5801 maps to
+        801 (Main total), 5802 maps to 802 (Main partial), 5824 maps to 824
+        (Exterior + Main partial), etc.
         """
+        assert self._ev(5801).category == ActivityCategory.ARMING_FAILED
         assert self._ev(5802).category == ActivityCategory.ARMING_FAILED
         assert self._ev(5823).category == ActivityCategory.ARMING_FAILED
         assert self._ev(5824).category == ActivityCategory.ARMING_FAILED
@@ -1207,6 +1209,11 @@ class TestActivityException:
         """status=2 means the device's battery is dead."""
         exc = ActivityException.model_validate({"status": "2"})
         assert exc.status_key == "battery_low"
+
+    def test_status_key_supervision(self):
+        """status=4 means the panel lost supervision with the device."""
+        exc = ActivityException.model_validate({"status": "4"})
+        assert exc.status_key == "supervision"
 
     def test_status_key_unknown_for_unmapped(self):
         """Codes we haven't confirmed fall through to 'unknown'."""

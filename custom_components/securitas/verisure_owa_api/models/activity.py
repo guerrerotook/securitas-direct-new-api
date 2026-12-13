@@ -37,6 +37,8 @@ class ActivityException(_NullSafeBase):
             return "open"
         if self.status == "2":
             return "battery_low"
+        if self.status == "4":
+            return "supervision"
         return "unknown"
 
 
@@ -112,9 +114,11 @@ _ACTIVITY_TYPE_TO_CATEGORY: dict[int, ActivityCategory] = {
     # armed despite open zones or dead batteries; bypassed zones in `exceptions[]`)
     850: ActivityCategory.ARMED_WITH_EXCEPTIONS,
     # Arm attempts the panel rejected because of exceptions.  The 5xxx range
-    # mirrors the corresponding 8xx connection-success codes (5802 → 802 Main
-    # partial; 5824 → 824 Exterior + Main partial).  Add more codes here as
-    # they're observed.
+    # mirrors the corresponding 8xx connection-success codes (5801 → 801 Main
+    # total; 5802 → 802 Main partial; 5824 → 824 Exterior + Main partial).
+    # Add more codes here as they're observed.
+    # 801 mirror — Main total ("Error conectando principal total")
+    5801: ActivityCategory.ARMING_FAILED,
     5802: ActivityCategory.ARMING_FAILED,
     5823: ActivityCategory.ARMING_FAILED,  # 823 mirror — Exterior + Main total
     5824: ActivityCategory.ARMING_FAILED,

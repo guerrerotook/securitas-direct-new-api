@@ -127,6 +127,15 @@ describe("renderExceptions", () => {
     expect(html).toContain('class="device-type"');
     expect(html).toContain("motion");
   });
+
+  it("renders localized supervision status", () => {
+    expect(renderExceptions([{ alias: "Saln1", status_key: "supervision" }], "en")).toContain(
+      "Supervision",
+    );
+    expect(renderExceptions([{ alias: "Saln1", status_key: "supervision" }], "es")).toContain(
+      "Supervisión",
+    );
+  });
 });
 
 describe("renderRows", () => {

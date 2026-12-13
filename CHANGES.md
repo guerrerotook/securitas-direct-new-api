@@ -6,6 +6,7 @@ Most recent at the top.  For changes prior to v5, see [the GitHub release notes]
 
 ### Fixed
 
+- **Non-open arming exceptions were mislabelled as open sensors and duplicated** ([#670](https://github.com/guerrerotook/securitas-direct-new-api/issues/670)): devices reporting low battery (`status: "2"`) or supervision (`status: "4"`) — such as QR photodetectors reporting both together — are now grouped once per device with their localized reason labels in notifications and the alarm controls, instead of showing duplicate names and asking you to "close" them. Activity log event type `5801` (*Error conectando principal total*) and exception status `"4"` (`supervision`) are also mapped.
 - **Warnings about Verisure OWA in the Home Assistant log on Home Assistant 2026.12** ([#668](https://github.com/guerrerotook/securitas-direct-new-api/pull/668)): Home Assistant 2026.12 warns about the old way integrations describe their devices, and about a value Verisure OWA used when you sign in again. Verisure OWA used the old ways, so Home Assistant logged warnings asking you to report it to the integration's author, and they would have stopped working in Home Assistant 2027.12. It now uses the new ways, and works the same on older versions.
 
 ## v5.12.0
