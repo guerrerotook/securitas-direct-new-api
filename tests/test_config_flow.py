@@ -107,6 +107,17 @@ from tests.conftest import (
 from tests.ha_harness import MockConfigEntry
 
 
+def _make_current_entry(**kwargs) -> MockConfigEntry:
+    """A config entry in the format the integration saves now. Home Assistant
+    2027.1 and later open Configure and Reconfigure only on such an entry, or
+    on one whose migration has run."""
+    return MockConfigEntry(
+        version=FlowHandler.VERSION,
+        minor_version=FlowHandler.MINOR_VERSION,
+        **kwargs,
+    )
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Enable custom integrations for all tests in this module."""
@@ -860,7 +871,7 @@ async def test_create_client_raises_value_error_when_password_none(hass):
 
 async def test_options_init_shows_form_with_current_values(hass):
     """Init step should show form with current option values."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -875,7 +886,7 @@ async def test_options_init_shows_form_with_current_values(hass):
 
 async def test_options_init_submitting_advances_to_mappings(hass):
     """Submitting init form should advance to mappings step."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -903,7 +914,7 @@ async def test_options_init_submitting_advances_to_mappings(hass):
 
 async def test_options_init_uses_default_values_when_not_set(hass):
     """Init step should use defaults when options and data lack values."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data={
             CONF_USERNAME: "test@example.com",
@@ -921,7 +932,7 @@ async def test_options_init_uses_default_values_when_not_set(hass):
 
 async def test_options_init_reads_from_options_first(hass):
     """Init step should prefer options over data values."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(scan_interval=120),
         options={CONF_SCAN_INTERVAL: 60},
@@ -962,7 +973,7 @@ async def _save_pin(hass, existing_code, submitted):
     Returns the created entry data. ``existing_code`` seeds the entry so the
     sentinel has (or hasn't) a real hash to carry forward.
     """
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(code=existing_code),
         options={},
@@ -987,7 +998,7 @@ async def test_options_init_pin_field_shows_mask_when_code_configured(hass):
     """The PIN field must show the mask sentinel, never the real PIN."""
     from custom_components.securitas.config_flow import _CODE_UNCHANGED_SENTINEL
 
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(code="1234"),
         options={},
@@ -1002,7 +1013,7 @@ async def test_options_init_pin_field_shows_mask_when_code_configured(hass):
 
 async def test_options_init_pin_field_is_masked_input(hass):
     """The PIN field must be a password input so a typed PIN isn't shoulder-read."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(code="1234"),
         options={},
@@ -1033,7 +1044,7 @@ async def test_config_flow_pin_field_is_masked_input(hass):
 
 async def test_options_init_pin_field_blank_when_no_code(hass):
     """The PIN field must be blank (not the mask) when no PIN is configured."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(code=""),
         options={},
@@ -1120,7 +1131,7 @@ async def test_options_flow_save_is_always_authoritative(hass):
 
 async def test_options_init_form_includes_activity_polling_toggle(hass):
     """The init form exposes the activity-log background-polling toggle."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -1137,7 +1148,7 @@ async def test_options_init_form_includes_activity_polling_toggle(hass):
 
 async def test_options_enabling_activity_polling_persists(hass):
     """Enabling the toggle writes enable_activity_polling=True to options."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -1176,7 +1187,7 @@ async def test_options_enabling_activity_polling_persists(hass):
 
 async def test_options_init_form_includes_auto_force_arm_toggle(hass):
     """The notifications section exposes the auto-force-arm capability gate."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -1192,7 +1203,7 @@ async def test_options_init_form_includes_auto_force_arm_toggle(hass):
 
 async def test_options_enabling_auto_force_arm_persists(hass):
     """Enabling the toggle writes auto_force_arm=True to options."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -1246,7 +1257,7 @@ async def test_options_init_prefills_saved_auto_force_arm(hass):
         "test value must differ from the schema default to be meaningful"
     )
 
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={CONF_AUTO_FORCE_ARM: saved_value},
@@ -1326,7 +1337,7 @@ def test_subpanels_note_picks_locale_from_hass_config_language(hass):
 async def test_options_mappings_step_includes_subpanels_note_when_peri(hass):
     """Mappings step renders the optional-panels note via description_placeholders
     when peri capability is present."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(has_peri=True),
         options={},
@@ -1349,7 +1360,7 @@ async def test_options_mappings_step_includes_subpanels_note_when_peri(hass):
 
 async def test_options_mappings_step_omits_subpanels_note_when_no_capability(hass):
     """Mappings step's note placeholder is empty when neither peri nor annex."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(has_peri=False),
         options={},
@@ -1368,7 +1379,7 @@ async def test_options_mappings_step_omits_subpanels_note_when_no_capability(has
 
 async def test_options_mappings_std_options_when_peri_false(hass):
     """Mappings step shows STD options when has_peri is False."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(has_peri=False),
         options={},
@@ -1389,7 +1400,7 @@ async def test_options_mappings_std_options_when_peri_false(hass):
 
 async def test_options_mappings_peri_options_when_peri_true(hass):
     """Mappings step shows PERI options when coordinator has_peri is True."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(has_peri=True),
         options={},
@@ -1420,7 +1431,7 @@ async def test_options_mappings_peri_options_when_peri_true(hass):
 
 async def test_options_mappings_invalid_mapping_falls_back(hass):
     """Invalid saved mapping falls back to default for the current mode."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(
             has_peri=False,
@@ -1451,7 +1462,7 @@ async def test_options_mappings_cleared_field_stays_cleared_on_reopen(hass):
     came back as peri_only every time the Options dialog was reopened, and
     re-saving would silently un-clear it.
     """
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(has_peri=True),
         options={CONF_MAP_CUSTOM: ""},  # user explicitly cleared map_custom
@@ -1480,7 +1491,7 @@ async def test_options_mappings_cleared_field_stays_cleared_on_reopen(hass):
 
 async def test_options_mappings_submitting_creates_entry(hass):
     """Submitting mappings form should create the options entry."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -1518,7 +1529,7 @@ async def test_options_mappings_omitted_optional_key_records_as_cleared(hass):
     empty value in entry.options so the listener sees the change and syncs
     the stale value out of entry.data.
     """
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(
             has_peri=True,
@@ -1569,7 +1580,7 @@ async def test_options_mappings_omitted_optional_key_records_as_cleared(hass):
 
 async def test_options_mappings_entry_contains_general_and_mapping_data(hass):
     """Created entry should merge general settings with mappings."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -1845,7 +1856,7 @@ async def test_options_init_renders_peri_toggle_via_published_cache(hass):
     """Race fix: options init shows the perimeter toggle even if the
     coordinator dict isn't in hass.data yet, by reading the published
     capability cache."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data={**make_config_entry_data(has_peri=True), CONF_INSTALLATION: "111"},
         options={},
@@ -1867,7 +1878,9 @@ async def test_options_init_renders_peri_toggle_via_published_cache(hass):
 
 async def test_options_init_renders_lock_pin_toggle(hass):
     """The lock-PIN toggle is offered in the options form's PIN section."""
-    entry = MockConfigEntry(domain=DOMAIN, data=make_config_entry_data(), options={})
+    entry = _make_current_entry(
+        domain=DOMAIN, data=make_config_entry_data(), options={}
+    )
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -2672,11 +2685,10 @@ async def _load_home_entry(hass, hub):
 
 
 def _add_office_entry(hass, **data):
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         unique_id="test@example.com_222",
         data={**make_config_entry_data(), CONF_INSTALLATION: "222", **data},
-        version=FlowHandler.VERSION,
     )
     entry.add_to_hass(hass)
     return entry
@@ -3898,11 +3910,10 @@ REAUTH_ENTRY_DATA = {
 
 def _make_reauth_entry(hass) -> MockConfigEntry:
     """Create a MockConfigEntry for reauth tests and add it to hass."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         unique_id="test@example.com_123456",
         data=dict(REAUTH_ENTRY_DATA),
-        version=3,
     )
     entry.add_to_hass(hass)
     return entry
@@ -3910,11 +3921,10 @@ def _make_reauth_entry(hass) -> MockConfigEntry:
 
 def _make_reauth_office_entry(hass) -> MockConfigEntry:
     """A second installation on the reauth entry's account, added to hass."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         unique_id="test@example.com_654321",
         data={**REAUTH_ENTRY_DATA, CONF_INSTALLATION: "654321"},
-        version=3,
     )
     entry.add_to_hass(hass)
     return entry
@@ -4967,25 +4977,42 @@ async def test_signing_the_only_entry_in_again_while_it_is_disabled_tears_down(h
     _assert_torn_down(hass)
 
 
-@pytest.mark.parametrize("source", [SOURCE_REAUTH, SOURCE_RECONFIGURE])
-async def test_signing_a_disabled_only_entry_in_again_tears_down(hass, source):
-    """The reload sets nothing up for a disabled entry, so once the dialog
-    lets go of the session it registered nothing uses the integration."""
-    (entry,) = await _load_installation_111_entries(hass, "user@example.com")
-    await _disable(hass, entry)
-    _assert_torn_down(hass)
-    start = _start_reauth_flow if source == SOURCE_REAUTH else _start_reconfigure_flow
-    flow_id = (await start(hass, entry))["flow_id"]
-
+async def _finish_signing_in_disabled_entry(hass, entry, flow_id):
+    """Submit the open dialog of a disabled entry, the only one there is."""
     with _patches(_reauth_hub_seeing("111")):
         result = await hass.config_entries.flow.async_configure(
             flow_id,
             user_input={CONF_USERNAME: "user@example.com", CONF_PASSWORD: "pw"},
         )
     await hass.async_block_till_done()
-
-    assert result["reason"] in ("reauth_successful", "reconfigure_successful")
     assert entry.state is ConfigEntryState.NOT_LOADED
+    return result
+
+
+async def test_signing_a_disabled_only_entry_in_again_tears_down(hass):
+    """The reload sets nothing up for a disabled entry, so once the dialog
+    lets go of the session it registered nothing uses the integration."""
+    (entry,) = await _load_installation_111_entries(hass, "user@example.com")
+    await _disable(hass, entry)
+    _assert_torn_down(hass)
+    flow_id = (await _start_reauth_flow(hass, entry))["flow_id"]
+
+    result = await _finish_signing_in_disabled_entry(hass, entry, flow_id)
+
+    assert result["reason"] == "reauth_successful"
+    _assert_torn_down(hass)
+
+
+async def test_reconfiguring_the_only_entry_disabled_meanwhile_tears_down(hass):
+    """As above for Reconfigure, which Home Assistant 2027.1 and later refuse
+    to open on a disabled entry, so the entry is disabled with it open."""
+    (entry,) = await _load_installation_111_entries(hass, "user@example.com")
+    flow_id = (await _start_reconfigure_flow(hass, entry))["flow_id"]
+    await _disable(hass, entry)
+
+    result = await _finish_signing_in_disabled_entry(hass, entry, flow_id)
+
+    assert result["reason"] == "reconfigure_successful"
     _assert_torn_down(hass)
 
 
@@ -5026,7 +5053,7 @@ def _make_entry_with_coordinator(
     hass, *, has_peri: bool, has_annex: bool, options: dict | None = None
 ):
     """Create a MockConfigEntry and inject a mock coordinator into hass.data."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options=options or {},
@@ -5132,7 +5159,7 @@ def _make_entry_with_locks(
     options.setdefault(CONF_ENABLE_PERIMETER_PANEL, "perimeter" in circuits)
     options.setdefault(CONF_ENABLE_ANNEX_PANEL, "annex" in circuits)
 
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options=options,
@@ -5569,7 +5596,7 @@ async def test_operation_poll_timeout_round_trips(hass):
 
     base_data = make_config_entry_data()
 
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=base_data,
         options={CONF_OPERATION_POLL_TIMEOUT: 180.0},
@@ -5578,7 +5605,7 @@ async def test_operation_poll_timeout_round_trips(hass):
     config, _ = _build_config_dict(entry)
     assert config[CONF_OPERATION_POLL_TIMEOUT] == 180.0
 
-    entry_default = MockConfigEntry(
+    entry_default = _make_current_entry(
         domain=DOMAIN,
         data=base_data,
         options={},
@@ -5605,7 +5632,7 @@ async def test_options_init_prefills_saved_operation_poll_timeout(hass):
         "test value must differ from the schema default to be meaningful"
     )
 
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={CONF_OPERATION_POLL_TIMEOUT: saved_value},
@@ -5707,7 +5734,7 @@ def _schema_field(result, name):
 
 def _make_kept_password_entry(hass, **data) -> MockConfigEntry:
     """A reauth entry whose owner ticked the keep-password box."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         unique_id="test@example.com_123456",
         data={
@@ -5716,7 +5743,6 @@ def _make_kept_password_entry(hass, **data) -> MockConfigEntry:
             CONF_KEEP_PASSWORD: True,
             **data,
         },
-        version=3,
     )
     entry.add_to_hass(hass)
     return entry
