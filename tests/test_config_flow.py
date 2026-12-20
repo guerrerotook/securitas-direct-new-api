@@ -107,17 +107,6 @@ from tests.conftest import (
 from tests.ha_harness import MockConfigEntry
 
 
-def _make_current_entry(**kwargs) -> MockConfigEntry:
-    """A config entry in the format the integration saves now. Home Assistant
-    2027.1 and later open Configure and Reconfigure only on such an entry, or
-    on one whose migration has run."""
-    return MockConfigEntry(
-        version=FlowHandler.VERSION,
-        minor_version=FlowHandler.MINOR_VERSION,
-        **kwargs,
-    )
-
-
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Enable custom integrations for all tests in this module."""
@@ -127,6 +116,18 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 # ---------------------------------------------------------------------------
 # Shared constants and helpers
 # ---------------------------------------------------------------------------
+
+
+def _make_current_entry(**kwargs) -> MockConfigEntry:
+    """A config entry in the format the integration saves now. Home Assistant
+    2027.1 and later open Configure and Reconfigure only on an enabled entry
+    that is in this format or whose migration has run."""
+    return MockConfigEntry(
+        version=FlowHandler.VERSION,
+        minor_version=FlowHandler.MINOR_VERSION,
+        **kwargs,
+    )
+
 
 FAKE_UUID = "abcd1234efgh5678"
 
@@ -4735,15 +4736,13 @@ async def test_a_login_in_other_capitals_is_an_account_switch(hass):
     """Verisure Italy rejects a registered email typed in other capitals, so
     a spelling that signs in is another login: it is sent as typed, the
     installation is checked, and the entry moves to it."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         unique_id="user@example.com_111",
         data={
             **make_config_entry_data(username="user@example.com"),
             CONF_INSTALLATION: "111",
         },
-        version=FlowHandler.VERSION,
-        minor_version=FlowHandler.MINOR_VERSION,
     )
     entry.add_to_hass(hass)
     reauth_hub = _reauth_hub_seeing("111")
@@ -4772,15 +4771,13 @@ async def test_a_login_in_other_capitals_is_an_account_switch(hass):
 async def test_reauth_keeps_a_login_saved_in_capitals(hass):
     """Re-entering the saved login with its capitals is the same account: no
     installation check, and the entry keeps the login and its ID."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         unique_id="Test@Example.com_111",
         data={
             **make_config_entry_data(username="Test@Example.com"),
             CONF_INSTALLATION: "111",
         },
-        version=FlowHandler.VERSION,
-        minor_version=FlowHandler.MINOR_VERSION,
     )
     entry.add_to_hass(hass)
     reauth_hub = _reauth_hub_seeing("111")
@@ -4848,15 +4845,13 @@ async def _load_installation_111_entries(hass, *usernames) -> list:
     entries = []
     for spec in usernames:
         username, unique_id = spec if isinstance(spec, tuple) else (spec, None)
-        entry = MockConfigEntry(
+        entry = _make_current_entry(
             domain=DOMAIN,
             unique_id=unique_id or f"{username}_111",
             data={
                 **make_config_entry_data(username=username),
                 CONF_INSTALLATION: "111",
             },
-            version=FlowHandler.VERSION,
-            minor_version=FlowHandler.MINOR_VERSION,
         )
         entry.add_to_hass(hass)
         entries.append(entry)
@@ -4990,8 +4985,9 @@ async def _finish_signing_in_disabled_entry(hass, entry, flow_id):
 
 
 async def test_signing_a_disabled_only_entry_in_again_tears_down(hass):
-    """The reload sets nothing up for a disabled entry, so once the dialog
-    lets go of the session it registered nothing uses the integration."""
+    """Reauth can still open on a disabled entry. The reload sets nothing up
+    for it, so once the dialog lets go of the session it registered nothing
+    uses the integration."""
     (entry,) = await _load_installation_111_entries(hass, "user@example.com")
     await _disable(hass, entry)
     _assert_torn_down(hass)
@@ -5596,7 +5592,7 @@ async def test_operation_poll_timeout_round_trips(hass):
 
     base_data = make_config_entry_data()
 
-    entry = _make_current_entry(
+    entry = MockConfigEntry(
         domain=DOMAIN,
         data=base_data,
         options={CONF_OPERATION_POLL_TIMEOUT: 180.0},
@@ -5605,7 +5601,7 @@ async def test_operation_poll_timeout_round_trips(hass):
     config, _ = _build_config_dict(entry)
     assert config[CONF_OPERATION_POLL_TIMEOUT] == 180.0
 
-    entry_default = _make_current_entry(
+    entry_default = MockConfigEntry(
         domain=DOMAIN,
         data=base_data,
         options={},
