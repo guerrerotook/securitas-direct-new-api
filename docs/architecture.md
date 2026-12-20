@@ -1314,7 +1314,7 @@ Paths are relative to `custom_components/securitas/`.
 | `discovery.py` | Background discovery of cameras and locks |
 | `config_flow.py` | Config flow (setup + 2FA + reauth/Reconfigure + installation picker) and options flow (settings + mappings) |
 | `card_resources.py` | Helpers that add and remove the cards' Lovelace resources, and the `verisure_owa/deprecated_element` websocket command |
-| `alarm_control_panel/__init__.py` | Platform setup and the alarm entity services (`force_arm`, `force_arm_cancel`, `suppress_arm_exception_prompt`) |
+| `alarm_control_panel/__init__.py` | Platform setup and the alarm entity services (`force_arm`, `force_arm_cancel`; `refresh_alarm` and `set_auto_force_arm` are registered under `verisure_owa.*` in `__init__.py`) |
 | `alarm_control_panel/_base.py` | `BaseVerisureOwaAlarmPanel` -- coordinator integration, arm/disarm, force-arm context, arming-exception notifications, PIN validation |
 | `alarm_control_panel/_panels.py` | The combined panel and the per-axis Interior, Perimeter and Annex sub-panels |
 | `sensor.py` | Sentinel temperature, humidity and air-quality sensors, and the activity log sensor |

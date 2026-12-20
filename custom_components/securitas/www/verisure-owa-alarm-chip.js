@@ -16,8 +16,8 @@ import {
   migrateCompactAlarmConfig,
   reportDeprecatedElement,
   TRANSLATIONS,
-} from "./verisure-owa-alarm-shared.js?v=af7fabdf-5.13.0";
-import { AutoForceTickBox, hassLanguage } from "./verisure-owa-arm-exception.js?v=c274630d-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=2c73ce28-5.13.0";
+import { AutoForceTickBox, hassLanguage } from "./verisure-owa-arm-exception.js?v=8768ae86-5.13.0";
 import { resolveEntityName } from "./verisure-owa-card-utils.js?v=40267799-5.13.0";
 
 const BADGE_DEFAULT_CONFIG = {
@@ -42,7 +42,7 @@ function badgeCssColor(color, fallback) {
 const ALARM_MODES_FEATURE = "hui-alarm-modes-card-feature";
 
 // Tile Card feature that surfaces the open-zone snapshot inline and, on a Tile
-// that also has HA's Alarm modes feature, the per-device auto-force-arm tick
+// that also has HA's Alarm modes feature, the server-side auto-force-arm tick
 // box shared with More Info. Home Assistant forwards `hass`, the Tile's entity
 // context and (for backwards compatibility with older custom features)
 // `stateObj` to custom features. Keep this component framework-free so it
@@ -54,9 +54,7 @@ class VerisureOwaArmExceptionFeature extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._context = {};
     this._stateObj = null;
-    this._autoForce = new AutoForceTickBox(ALARM_MODES_FEATURE, {
-      onChange: () => this._render(),
-    });
+    this._autoForce = new AutoForceTickBox();
     this._listenScope = null;
     this._recheckTimer = null;
     this._alarmModes = null;
@@ -81,7 +79,6 @@ class VerisureOwaArmExceptionFeature extends HTMLElement {
 
   connectedCallback() {
     this._listenScope = this._featureScope();
-    this._autoForce.connect(this._listenScope);
     this._render();
     // HA renders each sibling feature in its own later update, so an Alarm
     // modes feature placed after this one does not exist yet.
@@ -94,7 +91,6 @@ class VerisureOwaArmExceptionFeature extends HTMLElement {
   disconnectedCallback() {
     clearTimeout(this._recheckTimer);
     this._recheckTimer = null;
-    this._autoForce.disconnect();
     this._listenScope = null;
     this._alarmModes = null;
   }
@@ -366,7 +362,7 @@ class VerisureOwaAlarmBadge extends HTMLElement {
   getCardSize() { return 1; }
 
   static async getConfigElement() {
-    await import("./verisure-owa-alarm-badge-editor.js?v=5e47596d-5.13.0");
+    await import("./verisure-owa-alarm-badge-editor.js?v=3ba4dde9-5.13.0");
     return document.createElement("verisure-owa-alarm-badge-editor");
   }
 

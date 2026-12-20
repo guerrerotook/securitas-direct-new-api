@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import timedelta
@@ -43,6 +42,7 @@ from ..const import (
     CIRCUIT_INTERIOR,
     CIRCUIT_PERIMETER,
     CONF_AUTO_FORCE_ARM,
+    CONF_AUTO_FORCE_ARM_ACTIVE,
     CONF_CODE_HASH,
     CONF_CODE_IS_NUMERIC,
     CONF_OPERATION_POLL_TIMEOUT,
@@ -216,20 +216,30 @@ def _format_exception_lines(
     return [str(zone) for zone in fallback_zones], False
 
 
-# How long an auto-force-arm "suppress the next arm-exception prompt" request
-# stays armed. Long enough to cover the arm round-trip that follows it, short enough
-# that a stray request can't silently swallow an unrelated prompt later on.
-_ARM_PROMPT_SUPPRESS_WINDOW = 120.0
-
 # A generous multiple of the poll timeout: an arm makes several confirmation
 # polls (see _execute_transition's retries and the resolver's steps).
 _MAX_POLLS_PER_OPERATION = 12
 
-# How long a suppressed arm-blocked prompt waits for the auto-force-arm that
-# asked for the suppression. If the frontend went away before calling
-# force_arm, the prompt is sent after all rather than leaving the user
-# unaware that the alarm did not arm.
-_SUPPRESSED_PROMPT_FALLBACK_DELAY = 15.0
+
+def _read_auto_force_active_for_installation(
+    config: Mapping[str, Any], installation_number: str
+) -> bool:
+    """Read this installation's server-side auto-force-arm active flag."""
+    raw = config.get(CONF_AUTO_FORCE_ARM_ACTIVE)
+    if isinstance(raw, dict):
+        return bool(raw.get(installation_number, False))
+    if isinstance(raw, bool):
+        return raw
+    return False
+
+
+def _to_activity_exception(exc: dict[str, Any]) -> ActivityException:
+    """Build an ActivityException safely from a raw exception dict."""
+    raw_val = exc.get("status")
+    raw_status = "" if raw_val is None else str(raw_val).strip()
+    alias = str(exc.get("alias") or "")
+    device_type = str(exc.get("deviceType") or exc.get("device_type") or "")
+    return ActivityException(status=raw_status, device_type=device_type, alias=alias)
 
 
 def _read_unsupported_for_installation(
@@ -325,12 +335,18 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # control. The custom element composes the stock control and adds the
         # Verisure force-arm exception UI only while an exception is active.
         self._attr_extra_state_attributes["custom_ui_more_info"] = MORE_INFO_ELEMENT
-        # Advertise the auto-force-arm capability gate to the frontend.
-        # Static per config (an options change reloads the entry), so it's set
-        # once here. The card, the More Info dialog and the Tile feature only
-        # offer their per-device tick box when True.
+        # Advertise the auto-force-arm gate and active toggle to the frontend.
+        # ``auto_force_arm_enabled`` is static per config (an options change
+        # reloads the entry); ``auto_force_arm_active`` is updated in place via
+        # ``verisure_owa.set_auto_force_arm`` without reloading.
         self._attr_extra_state_attributes["auto_force_arm_enabled"] = bool(
             self._config.get(CONF_AUTO_FORCE_ARM, DEFAULT_AUTO_FORCE_ARM)
+        )
+        self._auto_force_active: bool = _read_auto_force_active_for_installation(
+            config, installation.number
+        )
+        self._attr_extra_state_attributes["auto_force_arm_active"] = (
+            self._auto_force_active
         )
         self._has_peri = coordinator.has_peri
         self._has_annex = coordinator.has_annex
@@ -398,30 +414,62 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # warning cleanly.
         self._force_context: dict[str, Any] | None = None
         self._force_arm_expiry_unsub: Callable[[], None] | None = None
-        self._suppressed_prompt_fallback_unsub: Callable[[], None] | None = None
         self._last_handled_event_id: str | None = None
-        # Monotonic deadline until which the next arming-exception prompt is
-        # suppressed. Auto-force-arm (card, More Info dialog or Tile) sets this via
-        # the suppress_arm_exception_prompt service for an arm it intends to
-        # force through, so the user sees the "force-armed" confirmation
-        # instead of a prompt that would be dismissed a beat later.
-        # Self-expires so a stray request can't swallow a later, unrelated
-        # prompt.
-        self._suppress_arm_prompt_until: float = 0.0
 
-    def suppress_arm_exception_prompt(self) -> None:
-        """Suppress the next arming-exception prompt for this panel.
+    @property
+    def _auto_force_is_active(self) -> bool:
+        """True iff both the installation gate and the active toggle are on."""
+        return (
+            bool(self._config.get(CONF_AUTO_FORCE_ARM, DEFAULT_AUTO_FORCE_ARM))
+            and self._auto_force_active
+        )
 
-        Target of the verisure_owa.suppress_arm_exception_prompt service. The
-        window also gates the follow-up "force-armed" confirmation, so only an
-        auto-forced arm (auto-force set this flag) confirms; a manual Force Arm tap
-        does not.
+    def _set_auto_force_active_local(self, enabled: bool) -> None:
+        """Update this panel's in-memory active flag and push HA state."""
+        self._auto_force_active = enabled
+        self._attr_extra_state_attributes["auto_force_arm_active"] = enabled
+        self.async_write_ha_state()
+
+    async def async_set_auto_force_arm(self, enabled: bool) -> None:
+        """Turn server-side auto-force-arm on or off for this installation.
+
+        Persists to ``entry.data[CONF_AUTO_FORCE_ARM_ACTIVE]`` (outside
+        ``_OPTIONS_MANAGED_FIELDS`` so it does not reload the config entry)
+        and updates every sibling panel on the installation in place.
         """
-        self._suppress_arm_prompt_until = time.monotonic() + _ARM_PROMPT_SUPPRESS_WINDOW
-
-    def _arm_prompt_suppressed(self) -> bool:
-        """True while an auto-force-requested prompt suppression is still in effect."""
-        return time.monotonic() < self._suppress_arm_prompt_until
+        enabled = bool(enabled)
+        if enabled and not self._config.get(
+            CONF_AUTO_FORCE_ARM, DEFAULT_AUTO_FORCE_ARM
+        ):
+            raise ServiceValidationError(
+                "Auto-force-arm is disabled in integration settings"
+            )
+        entry = self.coordinator.config_entry
+        installation_num = self._installation.number
+        if entry is not None:
+            existing = entry.data.get(CONF_AUTO_FORCE_ARM_ACTIVE)
+            current_map: dict[str, bool] = (
+                {str(k): bool(v) for k, v in existing.items()}
+                if isinstance(existing, dict)
+                else {}
+            )
+            if current_map.get(installation_num) != enabled:
+                new_map = {**current_map, installation_num: enabled}
+                self.hass.config_entries.async_update_entry(
+                    entry,
+                    data={**entry.data, CONF_AUTO_FORCE_ARM_ACTIVE: new_map},
+                )
+        if isinstance(self._config, dict):
+            raw_cfg = self._config.get(CONF_AUTO_FORCE_ARM_ACTIVE)
+            cfg_map = (
+                {str(k): bool(v) for k, v in raw_cfg.items()}
+                if isinstance(raw_cfg, dict)
+                else {}
+            )
+            cfg_map[installation_num] = enabled
+            self._config[CONF_AUTO_FORCE_ARM_ACTIVE] = cfg_map
+        for panel in self._siblings_on_installation():
+            panel._set_auto_force_active_local(enabled)  # pylint: disable=protected-access
 
     async def async_added_to_hass(self) -> None:
         """Register event listeners when added to HA."""
@@ -479,7 +527,6 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             )
         # Cancel the timers to avoid late callbacks on a torn-down entity.
         self._cancel_force_arm_expiry()
-        self._cancel_suppressed_prompt_fallback()
         await super().async_will_remove_from_hass()
 
     @property
@@ -1443,9 +1490,13 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
     ) -> None:
         """Set the arm state using the command resolver.
 
-        ``notify_forced`` (set only by async_force_arm for an auto-forced arm)
-        requests the "force-armed" confirmation notification on success — the
-        counterpart to the arm-exception prompt that auto-force suppressed.
+        When server-side auto-force-arm is active and a plain arm hits a
+        forceable ``ArmingExceptionError``, this method retries once with the
+        exception's ``reference_id`` and ``suid`` inside the same operation
+        lock and sends the "force-armed" confirmation on success.
+
+        ``notify_forced`` requests the confirmation notification on success
+        for an already-forced arm caller (manual Force Arm leaves it False).
         """
         # Capture the calling user's context up-front — HA expires
         # `self._context` ~1 s after async_set_context, and waiting for a
@@ -1480,6 +1531,9 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # (pyright reportPossiblyUnbound); it is always set before the awaited
         # transition that can raise OperationTimeoutError.
         target: AlarmState | None = None
+        armed_with_exceptions = bool(force_arming_remote_id)
+        effective_bypassed = bypassed_exceptions
+        effective_notify_forced = notify_forced
         self._operation.begin("arm", [self], mode)
         try:
             self._force_state(AlarmControlPanelState.ARMING)
@@ -1487,7 +1541,29 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 await self._confirm_state_with_panel()
             target = self._resolve_target_state(mode)
             try:
-                result = await self._execute_transition(target, **force_params)
+                try:
+                    result = await self._execute_transition(target, **force_params)
+                except ArmingExceptionError as exc:
+                    if (
+                        not force_arming_remote_id
+                        and exc.allow_forcing
+                        and self._auto_force_is_active
+                    ):
+                        _LOGGER.info(
+                            "Auto-force-arming %s: overriding exceptions %s",
+                            self.installation.number,
+                            [e.get("alias") for e in exc.exceptions],
+                        )
+                        result = await self._execute_transition(
+                            target,
+                            force_arming_remote_id=exc.reference_id,
+                            suid=exc.suid,
+                        )
+                        armed_with_exceptions = True
+                        effective_bypassed = list(exc.exceptions)
+                        effective_notify_forced = True
+                    else:
+                        raise
             except _UnrecognisedStateError as err:
                 _LOGGER.warning(
                     "Arm refused for %s: the alarm reports state code '%s', "
@@ -1506,13 +1582,11 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 ) from err
             self._set_waf_blocked(False)
             self.update_status_alarm(result)
-            # A plain arm that succeeds while a force context is still pending
-            # (the user retried after closing the sensor, or the panel now
-            # accepts it) leaves nothing to force past — the panel is armed. A
-            # force-arm has already cleared its own context before reaching
-            # here, so a surviving context is necessarily a stale plain-arm one.
-            # Clear it before the state write so its lingering force_arm_available
-            # can't drive a spurious auto-force from the card / More Info dialog.
+            # A plain arm (or server-side auto-force) that succeeds while a
+            # force context is still pending (the user retried after closing the
+            # sensor, or the panel now accepts it) leaves nothing to force past
+            # — the panel is armed. Clear it before the state write so stale
+            # exception attributes don't linger on the entity.
             if self._force_context is not None:
                 if self._notifications_enabled:
                     self._dismiss_arming_exception_notification()
@@ -1521,12 +1595,9 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             await self.coordinator.async_request_refresh()
             # Force-arm (after exceptions) keeps a different category so the
             # bypassed-zones state is visible in the timeline.
-            armed_with_exceptions = bool(force_arming_remote_id)
             forced_excs: list[ActivityException] | None = None
-            if armed_with_exceptions and bypassed_exceptions:
-                forced_excs = [
-                    ActivityException.model_validate(e) for e in bypassed_exceptions
-                ]
+            if armed_with_exceptions and effective_bypassed:
+                forced_excs = [_to_activity_exception(e) for e in effective_bypassed]
             await inject_ha_event(
                 self.hass,
                 self._installation,
@@ -1539,17 +1610,15 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 context=user_context,
                 exceptions=forced_excs,
             )
-            # Confirm a successful auto-forced arm — this is the notification
-            # that replaces the suppressed prompt. Gated by the same
-            # force-arm-notifications toggle, and by notify_forced so only the
-            # auto path confirms (a manual Force Arm tap does not).
-            if armed_with_exceptions and notify_forced and self._notifications_enabled:
-                self._notify_force_armed(bypassed_exceptions or [])
-            elif not armed_with_exceptions:
-                # A plain arm succeeded with no exception to force past — any
-                # pending auto-force suppression is spent, so drop it before it
-                # can swallow a later prompt.
-                self._suppress_arm_prompt_until = 0.0
+            # Confirm a successful auto-forced arm — gated by the same
+            # force-arm-notifications toggle, and by effective_notify_forced so
+            # only the auto path confirms (a manual Force Arm tap does not).
+            if (
+                armed_with_exceptions
+                and effective_notify_forced
+                and self._notifications_enabled
+            ):
+                self._notify_force_armed(effective_bypassed or [])
         except OperationTimeoutError as err:
             assert target is not None  # set before the transition that raised
             await self._handle_operation_timeout(err, verb="arm", target=target)
@@ -1569,9 +1638,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 category=ActivityCategory.ARMING_FAILED,
                 alias="Arming failed",
                 context=user_context,
-                exceptions=[
-                    ActivityException.model_validate(e) for e in exc.exceptions
-                ],
+                exceptions=[_to_activity_exception(e) for e in exc.exceptions],
             )
         except VerisureOwaError as err:
             self._show_last_arm_result()
@@ -1765,11 +1832,6 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._attr_extra_state_attributes.pop("arm_exception_details", None)
         self._attr_extra_state_attributes.pop("arm_exception_active", None)
         self._attr_extra_state_attributes.pop("force_arm_available", None)
-        # The suppress window is spent once the context resolves (force_arm,
-        # cancel, sibling dismissal, expiry) — clear it so it can't swallow a
-        # later, unrelated prompt.
-        self._suppress_arm_prompt_until = 0.0
-        self._cancel_suppressed_prompt_fallback()
 
     def _notify_force_armed(self, bypassed: list[dict[str, Any]]) -> None:
         """Schedule the "force-armed" confirmation (sync-callable)."""
@@ -1989,57 +2051,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
 
     def _notify_arm_exceptions_from_event(self, event: Event) -> None:
         """Send notifications about arming exceptions from event data."""
-        # Auto-force-arm asks us to skip this prompt for an arm it will force
-        # through — the follow-up "force-armed" confirmation tells the user
-        # what happened instead. The card asks before it arms; the More Info
-        # dialog and the Tile only once arming starts, so their request can
-        # arrive too late.
-        # The suppression window still gates that confirmation (see
-        # set_arm_state), so it fires only for this auto path, never for a
-        # manual Force Arm tap.
-        # Suppression is requested optimistically, before the panel has said
-        # whether forcing is allowed. A panel that then says forcing is
-        # prohibited cannot complete the auto-force flow, so its warning must
-        # never be suppressed.
-        if event.data.get("allow_forcing", True) and self._arm_prompt_suppressed():
-            self._schedule_suppressed_prompt_fallback(event)
-            return
-        if not event.data.get("allow_forcing", True):
-            self._suppress_arm_prompt_until = 0.0
         self.hass.async_create_task(self._async_notify_arm_exceptions(event))
-
-    def _schedule_suppressed_prompt_fallback(self, event: Event) -> None:
-        """Send the suppressed prompt later if nobody forces the arm by then.
-
-        Every resolution of the force context (force_arm, cancel, dismissal,
-        expiry) wipes it through ``_wipe_force_arm_state``, which cancels this
-        timer.
-        """
-        self._cancel_suppressed_prompt_fallback()
-        context = self._force_context
-
-        @callback
-        def _send_prompt(_now: datetime.datetime) -> None:
-            self._suppressed_prompt_fallback_unsub = None
-            if context is None or self._force_context is not context:
-                return
-            # The auto-force is abandoned: a later Force Arm tap is the user's
-            # own choice and must not get the auto-force confirmation.
-            self._suppress_arm_prompt_until = 0.0
-            # Defensive, like the sibling handlers: an options change reloads
-            # the entry, which cancels this timer anyway.
-            if not self._notifications_enabled:
-                return
-            self.hass.async_create_task(self._async_notify_arm_exceptions(event))
-
-        self._suppressed_prompt_fallback_unsub = async_call_later(
-            self.hass, _SUPPRESSED_PROMPT_FALLBACK_DELAY, _send_prompt
-        )
-
-    def _cancel_suppressed_prompt_fallback(self) -> None:
-        """Cancel any pending suppressed-prompt fallback (no-op if none)."""
-        _cancel_timer(self._suppressed_prompt_fallback_unsub)
-        self._suppressed_prompt_fallback_unsub = None
 
     async def _async_notify_arm_exceptions(self, event: Event) -> None:
         """Send translated persistent + mobile notifications for an arming exception."""
@@ -2242,20 +2254,11 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # set_arm_state's success path uses these to populate the injected
         # `armed_with_exceptions` event with the bypassed-zone list.
         bypassed = list(self._force_context.get("exceptions", []))
-        # An auto-force (suppress flag set) took the prompt's place; capture it
-        # before _clear_force_context resets the window so the success path can
-        # send the "force-armed" confirmation instead of the plain prompt.
-        auto_forced = self._arm_prompt_suppressed()
         _LOGGER.info(
             "Force-arming: overriding previous exceptions %s",
             [e.get("alias") for e in bypassed],
         )
         self._clear_force_context()
-        # Always dismiss the arming-exception prompt (a no-op when it was never
-        # shown). The dashboard card pre-suppresses so nothing appears, but the
-        # native More Info dialog can only suppress reactively — after HA
-        # dispatches the arm — so the prompt may already be on screen; the
-        # "force-armed" confirmation replaces it.
         if self._notifications_enabled:
             self._dismiss_arming_exception_notification()
         await self.set_arm_state(
@@ -2263,7 +2266,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             force_arming_remote_id=ref_id,
             suid=suid,
             bypassed_exceptions=bypassed,
-            notify_forced=auto_forced,
+            notify_forced=False,
         )
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:

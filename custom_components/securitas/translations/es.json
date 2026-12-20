@@ -112,7 +112,7 @@
                             "auto_force_arm": "Mostrar una casilla de armado forzado automático en los controles de la alarma"
                         },
                         "data_description": {
-                            "auto_force_arm": "Cuando está activado, el diálogo de información de la alarma y una tarjeta Mosaico (Tile) con Modos de alarma y la función Verisure OWA Open Sensors (y la tarjeta de alarma obsoleta) muestran una casilla que fuerza el armado automáticamente ignorando puertas/ventanas abiertas, en lugar de esperar su confirmación. Solo actúa sobre un armado iniciado con los botones que la acompañan. La elección se recuerda por dispositivo en el navegador. Déjelo desactivado si su panel no admite el armado forzado."
+                            "auto_force_arm": "Cuando está activado, el diálogo de información de la alarma, una tarjeta Mosaico (Tile) con Modos de alarma y la función Verisure OWA Open Sensors, y la tarjeta de alarma obsoleta muestran un interruptor de armado forzado automático en el servidor (también controlable con verisure_owa.set_auto_force_arm). Al encenderlo, los armados bloqueados desde el panel, voz o automatizaciones reintentan automáticamente con forzado ante avisos forzables (sensores abiertos, batería baja, supervisión) y envían una confirmación con lo omitido. Déjelo desactivado si su panel no admite el armado forzado."
                         }
                     },
                     "subpanels": {
@@ -185,7 +185,7 @@
                             "auto_force_arm": "Mostrar una casilla de armado forzado automático en los controles de la alarma"
                         },
                         "data_description": {
-                            "auto_force_arm": "Cuando está activado, el diálogo de información de la alarma y una tarjeta Mosaico (Tile) con Modos de alarma y la función Verisure OWA Open Sensors (y la tarjeta de alarma obsoleta) muestran una casilla que fuerza el armado automáticamente ignorando puertas/ventanas abiertas, en lugar de esperar su confirmación. Solo actúa sobre un armado iniciado con los botones que la acompañan. La elección se recuerda por dispositivo en el navegador. Déjelo desactivado si su panel no admite el armado forzado."
+                            "auto_force_arm": "Cuando está activado, el diálogo de información de la alarma, una tarjeta Mosaico (Tile) con Modos de alarma y la función Verisure OWA Open Sensors, y la tarjeta de alarma obsoleta muestran un interruptor de armado forzado automático en el servidor (también controlable con verisure_owa.set_auto_force_arm). Al encenderlo, los armados bloqueados desde el panel, voz o automatizaciones reintentan automáticamente con forzado ante avisos forzables (sensores abiertos, batería baja, supervisión) y envían una confirmación con lo omitido. Déjelo desactivado si su panel no admite el armado forzado."
                         }
                     },
                     "subpanels": {

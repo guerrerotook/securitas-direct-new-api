@@ -15,7 +15,6 @@ from homeassistant.components.alarm_control_panel.const import (
     AlarmControlPanelState,
     CodeFormat,
 )
-from homeassistant.core import Event
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as _er_for_feature_detect
 from homeassistant.helpers.entity_registry import DeletedRegistryEntry
@@ -33,6 +32,7 @@ from custom_components.securitas.const import (
     CONF_FORCE_ARM_NOTIFICATIONS,
     DEFAULT_AUTO_FORCE_ARM,
     DEFAULT_FORCE_ARM_NOTIFICATIONS,
+    DOMAIN,
 )
 from custom_components.securitas.coordinators import (
     AlarmCoordinator,
@@ -42,9 +42,6 @@ from custom_components.securitas.coordinators import (
 from custom_components.securitas.events import (
     ARMING_EXCEPTION_DISMISSED_EVENT_TYPE,
     FORCE_ARM_EXPIRED_EVENT_TYPE,
-)
-from custom_components.securitas.notification_translations import (
-    NOTIFICATION_TRANSLATIONS,
 )
 from custom_components.securitas.pin_crypto import encode_pin, hash_pin
 from custom_components.securitas.verisure_owa_api.command_resolver import (
@@ -68,6 +65,9 @@ from custom_components.securitas.verisure_owa_api.models import (
     Installation,
     OperationStatus,
     SStatus,
+)
+from custom_components.securitas.verisure_owa_api.models.activity import (
+    ActivityCategory,
 )
 from tests.ha_harness import MockConfigEntry, device_info_fields
 
@@ -284,9 +284,10 @@ class TestForceArmNotificationsConfig:
         assert DEFAULT_AUTO_FORCE_ARM is False
 
     def test_auto_force_arm_attribute_false_by_default(self):
-        """The card capability gate is off by default: attribute is present and False."""
+        """The gate and active toggle are off by default: both attributes are False."""
         alarm = make_alarm()
         assert alarm._attr_extra_state_attributes["auto_force_arm_enabled"] is False
+        assert alarm._attr_extra_state_attributes["auto_force_arm_active"] is False
 
     @pytest.mark.parametrize(
         "panel_cls",
@@ -485,29 +486,6 @@ class TestForceArmNotificationsConfig:
         # No notification dismissal calls
         alarm.hass.async_create_task.assert_not_called()
 
-    async def test_arm_prompt_suppression_skips_prompt(self):
-        """A set suppress flag stops the arming-exception prompt from firing.
-
-        Auto-force-arm sets this flag for an arm it intends to force through
-        (the deprecated card before arming; More Info and the Tile once arming
-        starts), so the human never sees the transient "force-arm required?"
-        prompt (which the auto-force would immediately dismiss).
-        """
-        alarm = make_alarm()
-        alarm._config["force_arm_notifications"] = True
-        event = MagicMock()
-        event.data = {"entity_id": alarm.entity_id, "zones": ["Kitchen Door"]}
-
-        # Baseline: no suppression → the prompt notification is dispatched.
-        alarm._notify_arm_exceptions_from_event(event)
-        assert alarm.hass.async_create_task.call_count == 1
-        alarm.hass.async_create_task.reset_mock()
-
-        # Flag active → the prompt is suppressed (no task dispatched).
-        alarm.suppress_arm_exception_prompt()
-        alarm._notify_arm_exceptions_from_event(event)
-        alarm.hass.async_create_task.assert_not_called()
-
     @staticmethod
     def _force_context_alarm():
         alarm = make_alarm()
@@ -533,21 +511,8 @@ class TestForceArmNotificationsConfig:
         )
         return alarm
 
-    async def test_force_arm_auto_fires_confirmation(self):
-        """An auto-forced arm (suppress flag set) sends a force-armed confirmation
-        listing the bypassed sensors."""
-        alarm = self._force_context_alarm()
-        alarm._notify_force_armed = MagicMock()
-
-        alarm.suppress_arm_exception_prompt()
-        await alarm.async_force_arm()
-
-        alarm._notify_force_armed.assert_called_once()
-        assert alarm._notify_force_armed.call_args[0][0] == [{"alias": "Window"}]
-
     async def test_force_arm_manual_sends_no_confirmation(self):
-        """A manual Force Arm tap (no suppress flag) sends no confirmation —
-        the user made the choice explicitly."""
+        """A manual Force Arm tap sends no confirmation — the user chose it."""
         alarm = self._force_context_alarm()
         alarm._notify_force_armed = MagicMock()
 
@@ -563,25 +528,6 @@ class TestForceArmNotificationsConfig:
         await alarm.async_force_arm()
 
         alarm._dismiss_arming_exception_notification.assert_called_once()
-
-    async def test_force_arm_auto_still_dismisses_prompt(self):
-        """An auto-forced arm dismisses the arming-exception prompt too.
-
-        The dashboard card pre-suppresses the prompt so nothing is shown, but the
-        native More Info dialog and the Tile can only react after HA dispatches
-        the arm — the prompt may already be on screen when our suppress lands.
-        Dismiss it in both cases (a no-op when it was never shown); the
-        "force-armed" confirmation still fires as the replacement.
-        """
-        alarm = self._force_context_alarm()
-        alarm._dismiss_arming_exception_notification = MagicMock()
-        alarm._notify_force_armed = MagicMock()
-
-        alarm.suppress_arm_exception_prompt()
-        await alarm.async_force_arm()
-
-        alarm._dismiss_arming_exception_notification.assert_called_once()
-        alarm._notify_force_armed.assert_called_once()
 
     async def test_force_armed_confirmation_content(self):
         """The confirmation lists the bypassed sensors (persistent + mobile) under
@@ -2819,259 +2765,209 @@ class TestForceArmExpiryTimer:
         unsub_mock.assert_called_once()
 
 
-class _FakeTimers:
-    """Stand-in for async_call_later that fires timers as the test advances time."""
-
-    def __init__(self) -> None:
-        self._now = 0.0
-        self._timers: list[dict] = []
-
-    def call_later(self, _hass, delay, action):
-        seconds = delay.total_seconds() if isinstance(delay, timedelta) else delay
-        timer = {"due": self._now + seconds, "action": action, "active": True}
-        self._timers.append(timer)
-
-        def unsub() -> None:
-            timer["active"] = False
-
-        return unsub
-
-    async def advance(self, seconds: float) -> None:
-        self._now += seconds
-        for timer in sorted(self._timers, key=lambda t: t["due"]):
-            if timer["active"] and timer["due"] <= self._now:
-                timer["active"] = False
-                result = timer["action"](datetime.now())
-                if inspect.isawaitable(result):
-                    await result
-
-
-class TestSuppressedPromptFallback:
-    """A suppressed "arm blocked" prompt is sent after all when nobody forces.
-
-    Auto-force-arm suppresses the prompt on the promise that the frontend will
-    call force_arm. If that frontend goes away first, the user must still hear
-    that the alarm did not arm, well before the force-arm window expires.
-    """
-
-    # Comfortably inside the 180 s force-arm window, so expiry cannot be what
-    # reaches the user.
-    _WAIT = 30
-
-    _BLOCKED_TITLE = NOTIFICATION_TRANSLATIONS["en"]["arm_blocked_open_sensors"][
-        "title"
-    ]
-
-    @pytest.fixture
-    def timers(self):
-        fake = _FakeTimers()
-        with patch(
-            "custom_components.securitas.alarm_control_panel._base.async_call_later",
-            side_effect=fake.call_later,
-        ):
-            yield fake
+class TestServerSideAutoForceArm:
+    """Server-side auto-force-arm toggle, persistence, and retry behaviour."""
 
     @staticmethod
-    def _make_panel(*, allow_forcing: bool = True):
-        alarm = make_alarm()
-        alarm._config["force_arm_notifications"] = True
+    def _make_panel(
+        *,
+        gate_enabled: bool = True,
+        active: bool = True,
+        allow_forcing: bool = True,
+        exceptions: list[dict] | None = None,
+        retry_raises: Exception | None = None,
+    ):
+        config = {
+            "map_home": STD_DEFAULTS["map_home"],
+            "map_away": STD_DEFAULTS["map_away"],
+            "map_night": STD_DEFAULTS["map_night"],
+            "scan_interval": 120,
+            "force_arm_notifications": True,
+            "auto_force_arm": gate_enabled,
+            "auto_force_arm_active": {"123456": active},
+        }
+        alarm = make_alarm(config=config)
         alarm._state = AlarmControlPanelState.DISARMED
         alarm.hass.services.async_call = AsyncMock()
-        pending: list = []
-        alarm.hass.async_create_task = MagicMock(side_effect=pending.append)
-        alarm._pending_tasks = pending
-
-        def _route_event(event_type, payload):
-            if event_type == "verisure_owa_arming_exception":
-                alarm._notify_arm_exceptions_from_event(Event(event_type, payload))
-
-        alarm.hass.bus.async_fire = MagicMock(side_effect=_route_event)
+        entry = MagicMock()
+        entry.entry_id = "entry-1"
+        entry.data = {
+            "username": "u",
+            "auto_force_arm": gate_enabled,
+            "auto_force_arm_active": {"123456": active},
+        }
+        entry.options = {"auto_force_arm": gate_enabled}
+        alarm.coordinator.config_entry = entry
+        alarm.hass.config_entries.async_update_entry = MagicMock()
+        second = retry_raises or OperationStatus(
+            operation_status="OK",
+            message="",
+            status="",
+            installation_number="123456",
+            protom_response="T",
+            protom_response_date="",
+        )
         alarm.client.arm_alarm = AsyncMock(
             side_effect=[
                 ArmingExceptionError(
                     "ref-1",
                     "suid-1",
-                    [{"alias": "Window"}],
+                    exceptions
+                    or [
+                        {"status": "2", "deviceType": "QR", "alias": "Saln1"},
+                        {"status": "4", "deviceType": "QR", "alias": "Saln1"},
+                        {"status": "0", "deviceType": "MG", "alias": "Window"},
+                    ],
                     allow_forcing=allow_forcing,
                 ),
-                OperationStatus(
-                    operation_status="OK",
-                    message="",
-                    status="",
-                    installation_number="123456",
-                    protom_response="T",
-                    protom_response_date="",
-                ),
+                second,
             ]
         )
         return alarm
 
-    @staticmethod
-    async def _drain(alarm) -> None:
-        while alarm._pending_tasks:
-            await alarm._pending_tasks.pop(0)
+    def test_hydrates_auto_force_arm_active_per_installation(self):
+        """auto_force_arm_active reads the installation's own slot from config."""
+        config = {
+            "map_home": STD_DEFAULTS["map_home"],
+            "map_away": STD_DEFAULTS["map_away"],
+            "map_night": STD_DEFAULTS["map_night"],
+            "scan_interval": 120,
+            "auto_force_arm": True,
+            "auto_force_arm_active": {"123456": True, "999999": False},
+        }
+        alarm = make_alarm(config=config)
+        assert alarm._attr_extra_state_attributes["auto_force_arm_active"] is True
 
-    def _created(self, alarm, notification_id: str) -> list[dict]:
-        return [
-            c.kwargs["service_data"]
-            for c in alarm.hass.services.async_call.call_args_list
-            if c.kwargs.get("service") == "create"
-            and c.kwargs["service_data"]["notification_id"] == notification_id
-        ]
-
-    def _blocked_prompts(self, alarm) -> list[dict]:
-        return [
-            data
-            for data in self._created(alarm, alarm._arming_exception_notification_id)
-            if data["title"] == self._BLOCKED_TITLE
-        ]
-
-    def _force_armed_confirmations(self, alarm) -> list[dict]:
-        return self._created(alarm, alarm._force_armed_notification_id)
-
-    async def _suppressed_arm_blocked(self, alarm) -> None:
-        alarm.suppress_arm_exception_prompt()
-        await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
-        await self._drain(alarm)
-
-    async def test_blocked_prompt_sent_when_nobody_forces_the_suppressed_arm(
-        self, timers
+    async def test_set_auto_force_arm_persists_without_reload_and_updates_siblings(
+        self,
     ):
-        """A suppressed arm-blocked prompt is sent late when no force-arm follows."""
-        alarm = self._make_panel()
-        await self._suppressed_arm_blocked(alarm)
-        assert self._blocked_prompts(alarm) == []
+        """Toggling persists to entry.data outside options-managed keys."""
+        from custom_components.securitas import _synced_entry_data
 
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
-
-        prompts = self._blocked_prompts(alarm)
-        assert len(prompts) == 1
-        assert "Window" in prompts[0]["message"]
-
-    async def test_no_blocked_prompt_when_the_suppressed_arm_is_forced(self, timers):
-        """Forcing the suppressed arm cancels the late prompt and confirms the force."""
-        alarm = self._make_panel()
-        await self._suppressed_arm_blocked(alarm)
-
-        await alarm.async_force_arm()
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
-
-        assert self._blocked_prompts(alarm) == []
-        assert len(self._force_armed_confirmations(alarm)) == 1
-
-    async def test_force_arm_after_the_late_prompt_sends_no_auto_confirmation(
-        self, timers
-    ):
-        """A force-arm after the late prompt sends no force-armed confirmation."""
-        alarm = self._make_panel()
-        await self._suppressed_arm_blocked(alarm)
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
-
-        await alarm.async_force_arm()
-        await self._drain(alarm)
-
-        assert self._force_armed_confirmations(alarm) == []
-
-    async def test_unforceable_warning_is_sent_once_despite_suppression(self, timers):
-        """An arm that cannot be forced is warned about once, not again later."""
-        alarm = self._make_panel(allow_forcing=False)
-        await self._suppressed_arm_blocked(alarm)
-        assert len(self._created(alarm, alarm._arming_exception_notification_id)) == 1
-
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
-
-        assert len(self._created(alarm, alarm._arming_exception_notification_id)) == 1
-
-    async def test_unsuppressed_prompt_is_sent_once_at_once(self, timers):
-        """Without suppression the prompt is sent immediately and not repeated."""
-        alarm = self._make_panel()
-        await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
-        await self._drain(alarm)
-        assert len(self._blocked_prompts(alarm)) == 1
-
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
-
-        assert len(self._blocked_prompts(alarm)) == 1
-
-    async def test_no_blocked_prompt_after_the_suppressed_arm_is_cancelled(
-        self, timers
-    ):
-        """Cancelling the force-arm cancels the late prompt."""
-        alarm = self._make_panel()
-        await self._suppressed_arm_blocked(alarm)
-
-        await alarm.async_force_arm_cancel()
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
-
-        assert self._blocked_prompts(alarm) == []
-
-    async def test_no_blocked_prompt_after_the_force_arm_window_expires(self, timers):
-        """Expiry of the force-arm window cancels the late prompt."""
-        alarm = self._make_panel()
-        await self._suppressed_arm_blocked(alarm)
-
-        await alarm._async_handle_force_arm_expiry(datetime.now())
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
-
-        assert self._blocked_prompts(alarm) == []
-
-    async def test_no_blocked_prompt_after_a_new_arm_dismisses_the_context(
-        self, timers
-    ):
-        """A new arm that dismisses the force context cancels the late prompt."""
-        alarm = self._make_panel()
-        setup_alarm_entry_data(alarm)
-        await self._suppressed_arm_blocked(alarm)
-
-        await alarm._dismiss_pending_force_context_on_siblings(
-            reason="user_arm", new_mode=AlarmControlPanelState.ARMED_HOME
+        alarm = self._make_panel(gate_enabled=True, active=False)
+        sibling = make_alarm(
+            config=alarm._config, panel_cls=InteriorVerisureOwaAlarmPanel
         )
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
+        alarm.hass.data = {
+            DOMAIN: {
+                "entry-1": {
+                    "combined_alarm_panels": {"123456": alarm},
+                    "axis_alarm_panels": {"123456": {"interior": sibling}},
+                }
+            }
+        }
+        alarm.async_write_ha_state = MagicMock()
+        sibling.async_write_ha_state = MagicMock()
 
-        assert self._blocked_prompts(alarm) == []
+        await alarm.async_set_auto_force_arm(True)
 
-    async def test_no_blocked_prompt_when_notifications_turned_off_meanwhile(
-        self, timers
-    ):
-        """The late prompt re-reads the notifications option when it fires.
+        assert alarm._attr_extra_state_attributes["auto_force_arm_active"] is True
+        assert sibling._attr_extra_state_attributes["auto_force_arm_active"] is True
+        alarm.hass.config_entries.async_update_entry.assert_called_once()
+        update_kwargs = alarm.hass.config_entries.async_update_entry.call_args.kwargs
+        assert update_kwargs["data"]["auto_force_arm_active"] == {"123456": True}
+        # Confirm _synced_entry_data ignores runtime-only data changes (no reload).
+        alarm.coordinator.config_entry.data = update_kwargs["data"]
+        assert _synced_entry_data(alarm.coordinator.config_entry) is None
 
-        Defensive: a real options change reloads the entry, which cancels the
-        timer. This checks the send still reads the setting at fire time, so a
-        prompt scheduled while notifications were on stays silent if they are
-        off by then.
-        """
-        alarm = self._make_panel()
-        await self._suppressed_arm_blocked(alarm)
+    async def test_set_auto_force_arm_rejects_enable_when_gate_disabled(self):
+        """Cannot turn auto-force on when the integration gate is off."""
+        alarm = self._make_panel(gate_enabled=False, active=False)
+        with pytest.raises(ServiceValidationError):
+            await alarm.async_set_auto_force_arm(True)
+        # Turning off when already gated off is allowed.
+        await alarm.async_set_auto_force_arm(False)
+        assert alarm._attr_extra_state_attributes["auto_force_arm_active"] is False
 
-        alarm._config["force_arm_notifications"] = False
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
+    async def test_auto_force_retries_once_and_confirms_bypassed_exceptions(self):
+        """Active server-side auto-force retries once with force and notifies."""
+        alarm = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        alarm._notify_force_armed = MagicMock()
 
-        assert self._blocked_prompts(alarm) == []
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ) as mock_inject:
+            await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
 
-    async def test_entity_removal_cancels_the_pending_prompt(self, timers):
-        """Removing the entity cancels the late prompt."""
-        alarm = self._make_panel()
-        await self._suppressed_arm_blocked(alarm)
-        # Removal does not wipe the context, so only the explicit cancel on
-        # teardown stops the timer from firing on a removed entity.
-        with patch.object(
-            CoordinatorEntity, "async_will_remove_from_hass", AsyncMock()
-        ):
-            await alarm.async_will_remove_from_hass()
+        assert alarm._state == AlarmControlPanelState.ARMED_AWAY
+        assert alarm.client.arm_alarm.await_count == 2
+        retry_kwargs = alarm.client.arm_alarm.await_args_list[1].kwargs
+        assert retry_kwargs["force_arming_remote_id"] == "ref-1"
+        assert retry_kwargs["suid"] == "suid-1"
+        assert alarm._force_context is None
+        assert "arm_exception_active" not in alarm._attr_extra_state_attributes
+        alarm._notify_force_armed.assert_called_once()
+        bypassed = alarm._notify_force_armed.call_args.args[0]
+        assert len(bypassed) == 3
+        mock_inject.assert_awaited_once()
+        assert (
+            mock_inject.await_args.kwargs["category"]
+            == ActivityCategory.ARMED_WITH_EXCEPTIONS
+        )
+        # No blocking arming-exception event fired.
+        exc_events = [
+            c
+            for c in alarm.hass.bus.async_fire.call_args_list
+            if c.args[0] == "verisure_owa_arming_exception"
+        ]
+        assert exc_events == []
 
-        await timers.advance(self._WAIT)
-        await self._drain(alarm)
+    async def test_auto_force_skips_when_panel_forbids_forcing(self):
+        """allowForcing=False never retries even when auto-force is active."""
+        alarm = self._make_panel(gate_enabled=True, active=True, allow_forcing=False)
+        alarm._notify_force_armed = MagicMock()
 
-        assert self._blocked_prompts(alarm) == []
+        await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+
+        assert alarm.client.arm_alarm.await_count == 1
+        assert alarm._force_context is not None
+        assert alarm._attr_extra_state_attributes["force_arm_available"] is False
+        alarm._notify_force_armed.assert_not_called()
+
+    async def test_auto_force_skips_when_gate_off_even_if_active_flag_true(self):
+        """CONF_AUTO_FORCE_ARM=False overrides a persisted active flag."""
+        alarm = self._make_panel(gate_enabled=False, active=True, allow_forcing=True)
+        alarm._notify_force_armed = MagicMock()
+
+        await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+
+        assert alarm.client.arm_alarm.await_count == 1
+        assert alarm._attr_extra_state_attributes["force_arm_available"] is True
+        alarm._notify_force_armed.assert_not_called()
+
+    async def test_auto_force_skips_when_toggle_off(self):
+        """With the toggle off, a blocked arm shows the normal Force Arm prompt."""
+        alarm = self._make_panel(gate_enabled=True, active=False, allow_forcing=True)
+        alarm._notify_force_armed = MagicMock()
+
+        await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+
+        assert alarm.client.arm_alarm.await_count == 1
+        assert alarm._attr_extra_state_attributes["force_arm_available"] is True
+        alarm._notify_force_armed.assert_not_called()
+
+    async def test_auto_force_does_not_loop_if_retry_raises_exception(self):
+        """A second ArmingExceptionError on the forced retry surfaces normally."""
+        alarm = self._make_panel(
+            gate_enabled=True,
+            active=True,
+            allow_forcing=True,
+            retry_raises=ArmingExceptionError(
+                "ref-2",
+                "suid-2",
+                [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                allow_forcing=True,
+            ),
+        )
+        alarm._notify_force_armed = MagicMock()
+
+        await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+
+        assert alarm.client.arm_alarm.await_count == 2
+        assert alarm._force_context is not None
+        assert alarm._force_context["reference_id"] == "ref-2"
+        alarm._notify_force_armed.assert_not_called()
 
 
 class TestArmingExceptionDismissedOnEntityRemoval:

@@ -62,6 +62,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -93,6 +94,7 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     CHIP_CARD_URL,
     CONF_ADVANCED,
     CONF_AUTO_FORCE_ARM,
+    CONF_AUTO_FORCE_ARM_ACTIVE,
     CONF_CODE_ARM_REQUIRED,
     CONF_CODE_HASH,
     CONF_CODE_IS_NUMERIC,
@@ -630,6 +632,13 @@ def _build_config_dict(entry: ConfigEntry) -> tuple[dict[str, Any], bool]:
     config[CONF_MAP_NIGHT] = _opt(CONF_MAP_NIGHT)
     config[CONF_MAP_CUSTOM] = _opt(CONF_MAP_CUSTOM)
     config[CONF_MAP_VACATION] = _opt(CONF_MAP_VACATION)
+    _raw_auto_force_active = entry.data.get(CONF_AUTO_FORCE_ARM_ACTIVE, {})
+    if isinstance(_raw_auto_force_active, dict):
+        config[CONF_AUTO_FORCE_ARM_ACTIVE] = {
+            str(k): bool(v) for k, v in _raw_auto_force_active.items()
+        }
+    else:
+        config[CONF_AUTO_FORCE_ARM_ACTIVE] = {}
     # Runtime-learned unsupported commands (data-only — not user-editable).
     # Persisted shape is ``{<installation.number>: [<commands>...]}``; the
     # legacy v5.0.1-pre flat-list ``[<commands>...]`` is preserved verbatim
@@ -1418,24 +1427,6 @@ _ALIASED_SERVICES: tuple[tuple[str, SupportsResponse, dict[str, Any]], ...] = (
             "target": _entity_target("alarm_control_panel"),
         },
     ),
-    (
-        "suppress_arm_exception_prompt",
-        SupportsResponse.NONE,
-        {
-            "name": "Suppress arm-exception prompt",
-            "description": (
-                "Suppress the next 'force-arm required' prompt for this panel "
-                "and send a 'force-armed' confirmation instead. If no force-arm "
-                "follows within 15 seconds of the arm being blocked, the normal "
-                "arm-blocked notification is sent after all. Fired by the "
-                "auto-force-arm option (in the alarm's More Info dialog, the "
-                "Tile card or the alarm card) as it arms; not intended for "
-                "manual use."
-            ),
-            "fields": {},
-            "target": _entity_target("alarm_control_panel"),
-        },
-    ),
 )
 
 
@@ -1545,6 +1536,37 @@ _V5_ENTITY_SERVICES: tuple[dict[str, Any], ...] = (
                 "deprecated VerisureRefreshButton entity."
             ),
             "fields": {},
+            "target": _entity_target("alarm_control_panel"),
+        },
+    },
+    {
+        "service_name": "set_auto_force_arm",
+        "component_domain": "alarm_control_panel",
+        "method_name": "async_set_auto_force_arm",
+        "voluptuous_schema": vol.Schema(
+            {
+                vol.Required("enabled"): cv.boolean,
+            },
+            extra=vol.ALLOW_EXTRA,
+        ),
+        "schema": {
+            "name": "Set auto-force-arm",
+            "description": (
+                "Turn server-side auto-force-arm on or off for this installation. "
+                "When enabled in integration settings and turned on, blocked arms "
+                "from the dashboard, voice, or automations retry automatically with "
+                "force and send a confirmation listing every bypassed sensor."
+            ),
+            "fields": {
+                "enabled": {
+                    "name": "Enabled",
+                    "description": (
+                        "Whether blocked arms retry automatically with force."
+                    ),
+                    "required": True,
+                    "selector": {"boolean": {}},
+                },
+            },
             "target": _entity_target("alarm_control_panel"),
         },
     },
