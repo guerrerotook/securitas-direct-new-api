@@ -23,7 +23,7 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.components.alarm_control_panel.const import AlarmControlPanelState
 from homeassistant.const import CONF_SCAN_INTERVAL
-from homeassistant.core import Context, Event, callback
+from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -70,7 +70,10 @@ from ..events import (
     fire_event,
     inject_ha_event,
 )
-from ..notification_translations import get_notification_strings
+from ..notification_translations import (
+    get_exception_status_label,
+    get_notification_strings,
+)
 from ..pin_crypto import verify_pin
 from ..verisure_owa_api import (
     PROTO_DISARMED,
@@ -139,6 +142,78 @@ def _modelled_state(proto_code: str | None) -> AlarmState | None:
     if proto_code is None:
         return None
     return PROTO_TO_ALARM_STATE.get(proto_code)
+
+
+def _group_arm_exceptions(exceptions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group raw exception dicts by (alias, device_type) when statuses differ.
+
+    Two entries with the same ``(alias, device_type)`` and different statuses
+    (e.g. a QR camera reporting both ``battery_low`` and ``supervision``) are
+    merged into one entry. Entries with the same ``(alias, device_type)`` and
+    the same status — or with no status — are kept separate because the API
+    sends no zone id and identical entries more likely represent two sensors
+    that share a name.
+    """
+    grouped: list[dict[str, Any]] = []
+    for exc in exceptions:
+        alias = str(exc.get("alias") or "unknown")
+        device_type = str(exc.get("deviceType") or exc.get("device_type") or "")
+        raw_val = exc.get("status")
+        raw_status = "" if raw_val is None else str(raw_val).strip()
+        if not raw_status:
+            grouped.append({"alias": alias, "device_type": device_type, "statuses": []})
+            continue
+        status_key = ActivityException(status=raw_status).status_key
+        for entry in grouped:
+            if (
+                entry["alias"] == alias
+                and entry["device_type"] == device_type
+                and entry["statuses"]
+                and status_key not in entry["statuses"]
+            ):
+                entry["statuses"].append(status_key)
+                break
+        else:
+            grouped.append(
+                {
+                    "alias": alias,
+                    "device_type": device_type,
+                    "statuses": [status_key],
+                }
+            )
+    return grouped
+
+
+def _has_non_open_exceptions(grouped: list[dict[str, Any]]) -> bool:
+    """Return True iff any grouped exception carries a status other than 'open'."""
+    return any(
+        status != "open" for entry in grouped for status in entry.get("statuses", [])
+    )
+
+
+def _format_exception_lines(
+    hass: HomeAssistant,
+    raw_exceptions: list[dict[str, Any]],
+    fallback_zones: list[str],
+) -> tuple[list[str], bool]:
+    """Format exception lines for notifications and report if any are non-open."""
+    if raw_exceptions:
+        grouped = _group_arm_exceptions(raw_exceptions)
+        non_open = _has_non_open_exceptions(grouped)
+        lines: list[str] = []
+        for entry in grouped:
+            alias = entry["alias"]
+            statuses = entry["statuses"]
+            if non_open and statuses:
+                labels = ", ".join(
+                    get_exception_status_label(hass, status) for status in statuses
+                )
+                lines.append(f"{alias} ({labels})")
+            else:
+                lines.append(alias)
+        return lines, non_open
+
+    return [str(zone) for zone in fallback_zones], False
 
 
 # How long an auto-force-arm "suppress the next arm-exception prompt" request
@@ -1545,9 +1620,11 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             "allow_forcing": exc.allow_forcing,
             "created_at": datetime.datetime.now(),
         }
+        grouped = _group_arm_exceptions(exc.exceptions)
         self._attr_extra_state_attributes["arm_exceptions"] = [
-            e.get("alias", "unknown") for e in exc.exceptions
+            entry["alias"] for entry in grouped
         ]
+        self._attr_extra_state_attributes["arm_exception_details"] = grouped
         self._attr_extra_state_attributes["arm_exception_active"] = True
         self._attr_extra_state_attributes["force_arm_available"] = exc.allow_forcing
         self._schedule_force_arm_expiry()
@@ -1561,7 +1638,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         automations listening to either name continue to work; docs
         recommend the ``verisure_owa_arming_exception`` form.
         """
-        zones = [e.get("alias", "unknown") for e in exc.exceptions]
+        zones = [entry["alias"] for entry in _group_arm_exceptions(exc.exceptions)]
         payload = {
             "entity_id": self.entity_id,
             "mode": mode,
@@ -1585,7 +1662,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             "_fire_force_arm_expired_event called without a force_context"
         )
         exceptions = self._force_context.get("exceptions", [])
-        zones = [e.get("alias", "unknown") for e in exceptions]
+        zones = [entry["alias"] for entry in _group_arm_exceptions(exceptions)]
         payload = {
             "entity_id": self.entity_id,
             "mode": self._force_context["mode"],
@@ -1685,6 +1762,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         """
         self._force_context = None
         self._attr_extra_state_attributes.pop("arm_exceptions", None)
+        self._attr_extra_state_attributes.pop("arm_exception_details", None)
         self._attr_extra_state_attributes.pop("arm_exception_active", None)
         self._attr_extra_state_attributes.pop("force_arm_available", None)
         # The suppress window is spent once the context resolves (force_arm,
@@ -1702,17 +1780,18 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
 
         The counterpart to the arm-exception prompt: an auto-forced arm
         suppresses the prompt and, on success, sends this instead so the user
-        learns their alarm armed past the listed open sensors.
+        learns their alarm armed past the listed exceptions.
         """
-        zones = [e.get("alias", "unknown") for e in bypassed]
-        if zones:
-            sensor_list = "\n".join(f"- {z}" for z in zones)
-            short_details = ", ".join(zones)
+        items, non_open = _format_exception_lines(self.hass, bypassed, [])
+        if items:
+            sensor_list = "\n".join(f"- {z}" for z in items)
+            short_details = ", ".join(items)
         else:
             sensor_list = "- (unknown sensor)"
             short_details = "open sensor"
 
-        entry = get_notification_strings(self.hass, "armed_with_exceptions")
+        key = "armed_with_sensor_exceptions" if non_open else "armed_with_exceptions"
+        entry = get_notification_strings(self.hass, key)
         title = entry.get("title", "")
         persistent_message = entry.get("message", "").replace(
             "{sensor_list}", sensor_list
@@ -1964,23 +2043,32 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
 
     async def _async_notify_arm_exceptions(self, event: Event) -> None:
         """Send translated persistent + mobile notifications for an arming exception."""
-        zones = event.data.get("zones", [])
-        if zones:
-            sensor_list = "\n".join(f"- {z}" for z in zones)
-            short_details = ", ".join(zones)
+        raw_exceptions = (event.data.get("details") or {}).get("exceptions") or []
+        fallback_zones = event.data.get("zones", [])
+        items, non_open = _format_exception_lines(
+            self.hass, raw_exceptions, fallback_zones
+        )
+        if items:
+            sensor_list = "\n".join(f"- {z}" for z in items)
+            short_details = ", ".join(items)
         else:
             sensor_list = "- (unknown sensor)"
             short_details = "open sensor"
 
         allow_forcing = event.data.get("allow_forcing", True)
-        entry = get_notification_strings(
-            self.hass,
-            (
+        if non_open:
+            translation_key = (
+                "arm_blocked_exceptions"
+                if allow_forcing
+                else "arm_blocked_exceptions_no_force"
+            )
+        else:
+            translation_key = (
                 "arm_blocked_open_sensors"
                 if allow_forcing
                 else "arm_blocked_open_sensors_no_force"
-            ),
-        )
+            )
+        entry = get_notification_strings(self.hass, translation_key)
         title = entry.get("title", "")
         persistent_message = entry.get("message", "").replace(
             "{sensor_list}", sensor_list

@@ -113,13 +113,14 @@ class TestNotificationTranslationsPersistentMessageTrim:
         )
 
         for locale in self.LOCALES:
-            entry = NOTIFICATION_TRANSLATIONS[locale]["arm_blocked_open_sensors"]
-            msg = entry["message"].lower()
-            for forbidden in self.FORBIDDEN_BY_LOCALE[locale]:
-                assert forbidden.lower() not in msg, (
-                    f"Locale {locale!r} arm_blocked_open_sensors.message "
-                    f"still contains forbidden substring {forbidden!r}: {entry['message']!r}"
-                )
+            for key in ("arm_blocked_open_sensors", "arm_blocked_exceptions"):
+                entry = NOTIFICATION_TRANSLATIONS[locale][key]
+                msg = entry["message"].lower()
+                for forbidden in self.FORBIDDEN_BY_LOCALE[locale]:
+                    assert forbidden.lower() not in msg, (
+                        f"Locale {locale!r} {key}.message "
+                        f"still contains forbidden substring {forbidden!r}: {entry['message']!r}"
+                    )
 
     def test_message_says_to_open_the_alarm(self):
         """Sanity: the open-the-alarm guidance must be present per locale."""
@@ -138,10 +139,11 @@ class TestNotificationTranslationsPersistentMessageTrim:
             "ca": "obre l'alarma",
         }
         for locale in self.LOCALES:
-            entry = NOTIFICATION_TRANSLATIONS[locale]["arm_blocked_open_sensors"]
-            assert keepers[locale].lower() in entry["message"].lower(), (
-                f"Locale {locale!r} no longer mentions {keepers[locale]!r}"
-            )
+            for key in ("arm_blocked_open_sensors", "arm_blocked_exceptions"):
+                entry = NOTIFICATION_TRANSLATIONS[locale][key]
+                assert keepers[locale].lower() in entry["message"].lower(), (
+                    f"Locale {locale!r} {key} no longer mentions {keepers[locale]!r}"
+                )
 
     def test_message_names_the_force_arm_button_by_its_card_label(self):
         """The message tells the user which button to tap, so it must use the
@@ -161,11 +163,12 @@ class TestNotificationTranslationsPersistentMessageTrim:
             "ca": "For\u00e7a l\u2019armat",
         }
         for locale in self.LOCALES:
-            entry = NOTIFICATION_TRANSLATIONS[locale]["arm_blocked_open_sensors"]
-            assert f"**{button_labels[locale]}**" in entry["message"], (
-                f"Locale {locale!r} does not name the button "
-                f"{button_labels[locale]!r}: {entry['message']!r}"
-            )
+            for key in ("arm_blocked_open_sensors", "arm_blocked_exceptions"):
+                entry = NOTIFICATION_TRANSLATIONS[locale][key]
+                assert f"**{button_labels[locale]}**" in entry["message"], (
+                    f"Locale {locale!r} {key} does not name the button "
+                    f"{button_labels[locale]!r}: {entry['message']!r}"
+                )
 
 
 def test_unconfirmed_notification_strings_exist_all_locales():
@@ -11722,3 +11725,311 @@ async def test_panel_commands_wait_as_long_as_the_entrys_own_timeout():
         alarm._client.refresh_alarm_status,
     ):
         assert mock.await_args.kwargs["poll_timeout"] == 7.0
+
+
+# ===========================================================================
+# Non-open exception handling, grouping, and notifications
+# ===========================================================================
+
+
+class TestExceptionGroupingAndFormatting:
+    """Unit tests for deduplication, grouping, and formatting helpers."""
+
+    def test_groups_qr_low_battery_plus_supervision_once(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+            _has_non_open_exceptions,
+        )
+
+        raw = [
+            {"status": "2", "deviceType": "QR", "alias": "Saln1"},
+            {"status": "4", "deviceType": "QR", "alias": "Saln1"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Saln1"]
+        assert grouped == [
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low", "supervision"],
+            }
+        ]
+        assert _has_non_open_exceptions(grouped)
+
+    def test_mixed_open_and_low_battery_preserves_distinct_devices(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+            _has_non_open_exceptions,
+        )
+
+        raw = [
+            {"status": "2", "deviceType": "QR", "alias": "Saln1"},
+            {"status": "4", "deviceType": "QR", "alias": "Saln1"},
+            {"status": "0", "deviceType": "MG", "alias": "Puerta"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Saln1", "Puerta"]
+        assert grouped == [
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low", "supervision"],
+            },
+            {
+                "alias": "Puerta",
+                "device_type": "MG",
+                "statuses": ["open"],
+            },
+        ]
+        assert _has_non_open_exceptions(grouped)
+
+    def test_handles_numeric_whitespace_statuses_and_non_string_alias(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"status": 0, "deviceType": "MG", "alias": "Puerta"},
+            {"status": 2, "deviceType": "QR", "alias": "Saln1"},
+            {"status": " 4 ", "deviceType": "QR", "alias": "Saln1"},
+            {"status": 2, "deviceType": "MG", "alias": 123},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert grouped == [
+            {"alias": "Puerta", "device_type": "MG", "statuses": ["open"]},
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low", "supervision"],
+            },
+            {"alias": "123", "device_type": "MG", "statuses": ["battery_low"]},
+        ]
+
+    def test_keeps_same_alias_different_device_types_separate(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"alias": "Window", "deviceType": "MG", "status": "0"},
+            {"alias": "Window", "deviceType": "QR", "status": "2"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Window", "Window"]
+        assert grouped == [
+            {"alias": "Window", "device_type": "MG", "statuses": ["open"]},
+            {"alias": "Window", "device_type": "QR", "statuses": ["battery_low"]},
+        ]
+
+    def test_keeps_identical_entries_separate(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"alias": "Window", "deviceType": "MG", "status": "0"},
+            {"alias": "Window", "deviceType": "MG", "status": "0"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Window", "Window"]
+        assert grouped == [
+            {"alias": "Window", "device_type": "MG", "statuses": ["open"]},
+            {"alias": "Window", "device_type": "MG", "statuses": ["open"]},
+        ]
+
+    def test_keeps_identical_statusless_entries_separate(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"alias": "Window", "deviceType": "MG"},
+            {"alias": "Window", "deviceType": "MG"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Window", "Window"]
+        assert grouped == [
+            {"alias": "Window", "device_type": "MG", "statuses": []},
+            {"alias": "Window", "device_type": "MG", "statuses": []},
+        ]
+
+    def test_merges_only_distinct_statuses_for_repeated_device(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"alias": "Saln1", "deviceType": "QR", "status": "2"},
+            {"alias": "Saln1", "deviceType": "QR", "status": "4"},
+            {"alias": "Saln1", "deviceType": "QR", "status": "2"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Saln1", "Saln1"]
+        assert grouped == [
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low", "supervision"],
+            },
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low"],
+            },
+        ]
+
+
+@pytest.mark.asyncio
+class TestNonOpenExceptionAttributesAndNotifications:
+    """Tests for arm_exception_details attributes and non-open notifications."""
+
+    async def test_blocked_arm_exposes_deduped_aliases_and_grouped_details(self):
+        alarm = make_alarm()
+        exc = ArmingExceptionError(
+            "ref-1",
+            "suid-1",
+            [
+                {"status": "2", "deviceType": "QR", "alias": "Saln1"},
+                {"status": "4", "deviceType": "QR", "alias": "Saln1"},
+            ],
+            allow_forcing=True,
+        )
+        alarm.client.arm_alarm = AsyncMock(side_effect=exc)
+
+        await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+
+        assert alarm._state == AlarmControlPanelState.DISARMED
+        assert alarm._attr_extra_state_attributes["arm_exceptions"] == ["Saln1"]
+        assert alarm._attr_extra_state_attributes["arm_exception_details"] == [
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low", "supervision"],
+            }
+        ]
+        alarm._wipe_force_arm_state()
+        assert "arm_exception_details" not in alarm._attr_extra_state_attributes
+
+    async def test_set_force_context_keeps_lists_in_step_and_accepts_numeric_status(
+        self,
+    ):
+        alarm = make_alarm()
+        exc = ArmingExceptionError(
+            "ref-2",
+            "suid-2",
+            [
+                {"alias": "Window", "deviceType": "MG", "status": "0"},
+                {"alias": "Window", "deviceType": "QR", "status": 2},
+            ],
+            allow_forcing=True,
+        )
+        alarm._set_force_context(exc, "total")
+        assert alarm._attr_extra_state_attributes["arm_exceptions"] == [
+            "Window",
+            "Window",
+        ]
+        assert alarm._attr_extra_state_attributes["arm_exception_details"] == [
+            {"alias": "Window", "device_type": "MG", "statuses": ["open"]},
+            {"alias": "Window", "device_type": "QR", "statuses": ["battery_low"]},
+        ]
+
+        alarm.hass.bus.async_fire.reset_mock()
+        alarm._fire_arming_exception_event(exc, "total")
+        exc_event_calls = [
+            c
+            for c in alarm.hass.bus.async_fire.call_args_list
+            if c.args[0] == "verisure_owa_arming_exception"
+        ]
+        assert exc_event_calls
+        assert exc_event_calls[0].args[1]["zones"] == ["Window", "Window"]
+
+        alarm.hass.bus.async_fire.reset_mock()
+        alarm._fire_force_arm_expired_event()
+        exp_event_calls = [
+            c
+            for c in alarm.hass.bus.async_fire.call_args_list
+            if c.args[0] == "verisure_owa_force_arm_expired"
+        ]
+        assert exp_event_calls
+        assert exp_event_calls[0].args[1]["zones"] == ["Window", "Window"]
+
+    async def test_force_armed_non_open_uses_exception_copy_and_labels(self):
+        alarm = make_alarm()
+        alarm._config["notify_group"] = "mobile_app_phone"
+        alarm.hass.config.language = "es"
+        alarm.hass.services.async_call = AsyncMock()
+
+        await alarm._async_notify_force_armed(
+            [
+                {"status": "2", "deviceType": "QR", "alias": "Saln1"},
+                {"status": "4", "deviceType": "QR", "alias": "Saln1"},
+            ]
+        )
+
+        pn_call = next(
+            c
+            for c in alarm.hass.services.async_call.call_args_list
+            if c.kwargs["domain"] == "persistent_notification"
+        )
+        msg = pn_call.kwargs["service_data"]["message"]
+        assert "Saln1 (Batería baja, Supervisión)" in msg
+        assert "abiertos" not in msg
+
+
+@pytest.mark.asyncio
+class TestNonOpenExceptionNotifications:
+    """Tests for non-open exception notification selection and formatting."""
+
+    async def test_blocked_non_open_uses_exception_copy_and_deduplicates(self):
+        alarm = make_alarm()
+        alarm.hass.config.language = "es"
+        alarm.hass.services.async_call = AsyncMock()
+        event = MagicMock()
+        event.data = {
+            "zones": ["Saln1"],
+            "allow_forcing": True,
+            "details": {
+                "exceptions": [
+                    {"status": "2", "deviceType": "QR", "alias": "Saln1"},
+                    {"status": "4", "deviceType": "QR", "alias": "Saln1"},
+                ]
+            },
+        }
+
+        await alarm._async_notify_arm_exceptions(event)
+
+        pn_call = next(
+            c
+            for c in alarm.hass.services.async_call.call_args_list
+            if c.kwargs["domain"] == "persistent_notification"
+        )
+        msg = pn_call.kwargs["service_data"]["message"]
+        assert "Saln1 (Batería baja, Supervisión)" in msg
+        assert "abiertos" not in msg
+
+    async def test_blocked_non_open_no_force_does_not_say_close_sensors(self):
+        alarm = make_alarm()
+        alarm.hass.config.language = "en"
+        alarm.hass.services.async_call = AsyncMock()
+        event = MagicMock()
+        event.data = {
+            "zones": ["Saln1"],
+            "allow_forcing": False,
+            "details": {
+                "exceptions": [
+                    {"status": "2", "deviceType": "QR", "alias": "Saln1"},
+                    {"status": "4", "deviceType": "QR", "alias": "Saln1"},
+                ]
+            },
+        }
+
+        await alarm._async_notify_arm_exceptions(event)
+
+        pn_call = next(
+            c
+            for c in alarm.hass.services.async_call.call_args_list
+            if c.kwargs["domain"] == "persistent_notification"
+        )
+        msg = pn_call.kwargs["service_data"]["message"]
+        assert "Saln1 (Low battery, Supervision)" in msg
+        assert "Close them" not in msg

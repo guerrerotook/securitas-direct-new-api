@@ -49,6 +49,7 @@ export const TRANSLATIONS = {
     exception_status: {
       open: "Open",
       battery_low: "Low battery",
+      supervision: "Supervision",
       unknown: "Unknown",
     },
     by: "by",
@@ -94,6 +95,7 @@ export const TRANSLATIONS = {
     exception_status: {
       open: "Abierto",
       battery_low: "Batería baja",
+      supervision: "Supervisión",
       unknown: "Desconocido",
     },
     by: "por",
@@ -139,6 +141,7 @@ export const TRANSLATIONS = {
     exception_status: {
       open: "Aperto",
       battery_low: "Batteria scarica",
+      supervision: "Supervisione",
       unknown: "Sconosciuto",
     },
     by: "da",
@@ -184,6 +187,7 @@ export const TRANSLATIONS = {
     exception_status: {
       open: "Ouvert",
       battery_low: "Batterie faible",
+      supervision: "Supervision",
       unknown: "Inconnu",
     },
     by: "par",
@@ -229,6 +233,7 @@ export const TRANSLATIONS = {
     exception_status: {
       open: "Aberto",
       battery_low: "Bateria fraca",
+      supervision: "Supervisão",
       unknown: "Desconhecido",
     },
     by: "por",
@@ -274,6 +279,7 @@ export const TRANSLATIONS = {
     exception_status: {
       open: "Aberto",
       battery_low: "Bateria fraca",
+      supervision: "Supervisão",
       unknown: "Desconhecido",
     },
     by: "por",
@@ -319,6 +325,7 @@ export const TRANSLATIONS = {
     exception_status: {
       open: "Obert",
       battery_low: "Bateria baixa",
+      supervision: "Supervisió",
       unknown: "Desconegut",
     },
     by: "per",

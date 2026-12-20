@@ -10,6 +10,14 @@ export const ARM_EXCEPTION_TRANSLATIONS = {
     cancel: "Cancel",
     open_sensors: "Open sensor(s) — arm anyway?",
     open_sensors_no_force: "Open sensor(s) — close them before arming",
+    arm_exceptions: "Sensor exception(s) — arm anyway?",
+    arm_exceptions_no_force: "Sensor exception(s) — resolve before arming",
+    exception_status: {
+      open: "Open",
+      battery_low: "Low battery",
+      supervision: "Supervision",
+      unknown: "Unknown",
+    },
     action_failed: "The alarm action failed. Please try again.",
     action_failed_detail: "The alarm action failed: {error}",
   },
@@ -19,6 +27,14 @@ export const ARM_EXCEPTION_TRANSLATIONS = {
     cancel: "Cancelar",
     open_sensors: "Sensor(es) abierto(s) — ¿armar igualmente?",
     open_sensors_no_force: "Sensor(es) abierto(s) — ciérrelos antes de armar",
+    arm_exceptions: "Aviso(s) en sensor(es) — ¿armar igualmente?",
+    arm_exceptions_no_force: "Aviso(s) en sensor(es) — resuélvalos antes de armar",
+    exception_status: {
+      open: "Abierto",
+      battery_low: "Batería baja",
+      supervision: "Supervisión",
+      unknown: "Desconocido",
+    },
     action_failed: "La acción de la alarma ha fallado. Inténtelo de nuevo.",
     action_failed_detail: "La acción de la alarma ha fallado: {error}",
   },
@@ -28,6 +44,14 @@ export const ARM_EXCEPTION_TRANSLATIONS = {
     cancel: "Annuler",
     open_sensors: "Capteur(s) ouvert(s) — armer quand même ?",
     open_sensors_no_force: "Capteur(s) ouvert(s) — fermez-les avant d’armer",
+    arm_exceptions: "Exception(s) de capteur — armer quand même ?",
+    arm_exceptions_no_force: "Exception(s) de capteur — résolvez-les avant d’armer",
+    exception_status: {
+      open: "Ouvert",
+      battery_low: "Batterie faible",
+      supervision: "Supervision",
+      unknown: "Inconnu",
+    },
     action_failed: "L’action de l’alarme a échoué. Veuillez réessayer.",
     action_failed_detail: "L’action de l’alarme a échoué : {error}",
   },
@@ -37,6 +61,14 @@ export const ARM_EXCEPTION_TRANSLATIONS = {
     cancel: "Annulla",
     open_sensors: "Sensore/i aperto/i — armare comunque?",
     open_sensors_no_force: "Sensore/i aperto/i — chiuderli prima di attivare",
+    arm_exceptions: "Avvisi sensore — attivare comunque?",
+    arm_exceptions_no_force: "Avvisi sensore — risolverli prima di attivare",
+    exception_status: {
+      open: "Aperto",
+      battery_low: "Batteria scarica",
+      supervision: "Supervisione",
+      unknown: "Sconosciuto",
+    },
     action_failed: "L’azione dell’allarme non è riuscita. Riprova.",
     action_failed_detail: "L’azione dell’allarme non è riuscita: {error}",
   },
@@ -46,6 +78,14 @@ export const ARM_EXCEPTION_TRANSLATIONS = {
     cancel: "Cancelar",
     open_sensors: "Sensor(es) aberto(s) — armar na mesma?",
     open_sensors_no_force: "Sensor(es) aberto(s) — feche-os antes de armar",
+    arm_exceptions: "Exceção(ões) de sensor — armar na mesma?",
+    arm_exceptions_no_force: "Exceção(ões) de sensor — resolva-as antes de armar",
+    exception_status: {
+      open: "Aberto",
+      battery_low: "Bateria fraca",
+      supervision: "Supervisão",
+      unknown: "Desconhecido",
+    },
     action_failed: "A ação do alarme falhou. Tente novamente.",
     action_failed_detail: "A ação do alarme falhou: {error}",
   },
@@ -55,6 +95,14 @@ export const ARM_EXCEPTION_TRANSLATIONS = {
     cancel: "Cancel·la",
     open_sensors: "Sensor(s) obert(s) — armar igualment?",
     open_sensors_no_force: "Sensor(s) obert(s) — tanqueu-los abans d’armar",
+    arm_exceptions: "Avís(os) en sensor(s) — armar igualment?",
+    arm_exceptions_no_force: "Avís(os) en sensor(s) — resoleu-los abans d’armar",
+    exception_status: {
+      open: "Obert",
+      battery_low: "Bateria baixa",
+      supervision: "Supervisió",
+      unknown: "Desconegut",
+    },
     action_failed: "L’acció de l’alarma ha fallat. Torneu-ho a provar.",
     action_failed_detail: "L’acció de l’alarma ha fallat: {error}",
   },
@@ -425,7 +473,11 @@ export function armExceptionTranslation(lang, key, vars) {
     ARM_EXCEPTION_TRANSLATIONS[lang] ||
     ARM_EXCEPTION_TRANSLATIONS[lang?.split("-")[0]] ||
     ARM_EXCEPTION_TRANSLATIONS.en;
-  let value = table[key] || ARM_EXCEPTION_TRANSLATIONS.en[key] || key;
+  let value = key.split(".").reduce((acc, part) => acc?.[part], table);
+  if (typeof value !== "string") {
+    value = key.split(".").reduce((acc, part) => acc?.[part], ARM_EXCEPTION_TRANSLATIONS.en);
+  }
+  if (typeof value !== "string") value = key;
   for (const [name, replacement] of Object.entries(vars || {})) {
     const safeReplacement = String(replacement);
     value = value.replaceAll(`{${name}}`, () => safeReplacement);
@@ -459,6 +511,17 @@ export function armExceptionState(stateObj) {
       ? attrs.arm_exceptions.map((sensor) => String(sensor))
       : [],
   };
+}
+
+export function armExceptionDetails(stateObj) {
+  const raw = stateObj?.attributes?.arm_exception_details;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item) => item && typeof item === "object")
+    .map((item) => ({
+      alias: String(item.alias || "unknown"),
+      statuses: Array.isArray(item.statuses) ? item.statuses.map((s) => String(s)) : [],
+    }));
 }
 
 function appendTextElement(parent, tagName, className, text) {
@@ -637,24 +700,44 @@ export class VerisureOwaArmExceptionAlert extends HTMLElement {
 
   _render() {
     if (!this.shadowRoot) return;
-    const state = armExceptionState(this._resolvedStateObj());
+    const resolved = this._resolvedStateObj();
+    const state = armExceptionState(resolved);
+    const details = armExceptionDetails(resolved);
+    const hasNonOpen = details.some((entry) => entry.statuses.some((status) => status !== "open"));
     const lang = hassLanguage(this._hass);
     const presentation = this._presentation === "compact" ? "compact" : "full";
-    const key = `${state.active}|${state.forceArmAvailable}|${lang}|${presentation}|${state.sensors.join("\u0000")}`;
+    const detailsKey = details
+      .map((entry) => `${entry.alias}:${entry.statuses.join(",")}`)
+      .join("\u0000");
+    const key = `${state.active}|${state.forceArmAvailable}|${lang}|${presentation}|${state.sensors.join("\u0000")}|${detailsKey}`;
     this.hidden = !state.active;
     this.setAttribute("presentation", presentation);
     if (!state.active || key === this._lastKey) return;
     this._lastKey = key;
 
-    this._title.textContent = armExceptionTranslation(
-      lang,
-      state.forceArmAvailable ? "open_sensors" : "open_sensors_no_force",
-    );
+    const titleKey = hasNonOpen
+      ? state.forceArmAvailable
+        ? "arm_exceptions"
+        : "arm_exceptions_no_force"
+      : state.forceArmAvailable
+        ? "open_sensors"
+        : "open_sensors_no_force";
+    this._title.textContent = armExceptionTranslation(lang, titleKey);
     this._sensorList.replaceChildren();
-    for (const sensor of state.sensors) {
-      appendTextElement(this._sensorList, "li", "sensor", sensor);
+    const items =
+      hasNonOpen && details.length > 0
+        ? details.map((entry) => {
+            if (entry.statuses.length === 0) return entry.alias;
+            const labels = entry.statuses.map((status) =>
+              armExceptionTranslation(lang, `exception_status.${status}`),
+            );
+            return `${entry.alias} (${labels.join(", ")})`;
+          })
+        : state.sensors;
+    for (const item of items) {
+      appendTextElement(this._sensorList, "li", "sensor", item);
     }
-    this._sensorList.hidden = state.sensors.length === 0;
+    this._sensorList.hidden = items.length === 0;
 
     const cancelLabel = armExceptionTranslation(lang, "cancel");
     const forceLabel = armExceptionTranslation(lang, "force_arm");
