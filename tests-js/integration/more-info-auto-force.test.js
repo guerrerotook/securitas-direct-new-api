@@ -147,4 +147,44 @@ describe("More Info server-side auto-force toggle", () => {
 
     expect(autoForceCalls(callService)).toEqual([]);
   });
+
+  it("acts on the currently displayed alarm when switched in place or re-added", async () => {
+    const other = "alarm_control_panel.other";
+    const callService = vi.fn(async () => {});
+    const { element } = mountMoreInfo(
+      { entityId: ENTITY, autoForceArmActive: false },
+      { callService },
+    );
+
+    const stateA = makeState({ entityId: ENTITY, autoForceArmActive: false });
+    const stateB = makeState({ entityId: other, autoForceArmActive: false });
+    const bothHass = makeHass({ callService, states: { [ENTITY]: stateA, [other]: stateB } });
+
+    // Switch in place from A to B.
+    element.hass = bothHass;
+    element.stateObj = stateB;
+    toggle(element).querySelector("span").click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(callService).toHaveBeenCalledWith("verisure_owa", "set_auto_force_arm", {
+      entity_id: other,
+      enabled: true,
+    });
+
+    // Remove and re-add pointing back to A, then click label.
+    callService.mockClear();
+    element.remove();
+    element.hass = bothHass;
+    element.stateObj = stateA;
+    document.body.appendChild(element);
+    toggle(element).querySelector("span").click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(callService).toHaveBeenCalledWith("verisure_owa", "set_auto_force_arm", {
+      entity_id: ENTITY,
+      enabled: true,
+    });
+  });
 });

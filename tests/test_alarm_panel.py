@@ -2905,13 +2905,514 @@ class TestServerSideAutoForceArm:
             mock_inject.await_args.kwargs["category"]
             == ActivityCategory.ARMED_WITH_EXCEPTIONS
         )
-        # No blocking arming-exception event fired.
+        # Option A: verisure_owa_arming_exception still fires with auto_forced=True,
+        # allow_forcing=False, and no force context stored (so force_arm is a no-op).
         exc_events = [
             c
             for c in alarm.hass.bus.async_fire.call_args_list
             if c.args[0] == "verisure_owa_arming_exception"
         ]
-        assert exc_events == []
+        assert len(exc_events) == 1
+        payload = exc_events[0].args[1]
+        assert payload["auto_forced"] is True
+        assert payload["allow_forcing"] is False
+        assert payload["zones"] == ["Saln1", "Window"]
+        assert len(payload["details"]["exceptions"]) == 3
+        await alarm.async_force_arm()
+        assert alarm.client.arm_alarm.await_count == 2
+
+    async def test_builtin_handler_ignores_auto_forced_arming_exception_event(self):
+        """The built-in blocking-prompt handler ignores auto_forced=True events."""
+        alarm = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        alarm._register_arming_exception_handler()
+        handler_cb = next(
+            c[0][1]
+            for c in alarm.hass.bus.async_listen.call_args_list
+            if c[0][0] == "verisure_owa_arming_exception"
+        )
+        alarm._notify_arm_exceptions_from_event = MagicMock()
+        event = MagicMock()
+        event.data = {
+            "entity_id": alarm.entity_id,
+            "auto_forced": True,
+            "allow_forcing": False,
+            "_event_id": "evt-auto-1",
+        }
+        handler_cb(event)
+        alarm._notify_arm_exceptions_from_event.assert_not_called()
+
+    async def test_auto_force_skips_retry_when_disarm_is_waiting(self):
+        """A queued disarm stops the forced retry and clears the force context."""
+        alarm = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        alarm._last_proto_code = "D"
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+        sent: list[str] = []
+
+        async def arm_side_effect(
+            installation,
+            command,
+            *,
+            force_arming_remote_id=None,
+            suid=None,
+            poll_timeout=None,
+            **_kwargs,
+        ):
+            sent.append(f"FORCE:{command}" if force_arming_remote_id else command)
+            first_entered.set()
+            await release_first.wait()
+            raise ArmingExceptionError(
+                "ref-1",
+                "suid-1",
+                [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                allow_forcing=True,
+            )
+
+        async def disarm_side_effect(
+            installation, command, *, poll_timeout=None, **_kwargs
+        ):
+            sent.append(command)
+            return OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="D",
+                protom_response_date="",
+            )
+
+        alarm.client.arm_alarm = AsyncMock(side_effect=arm_side_effect)
+        alarm.client.disarm_alarm = AsyncMock(side_effect=disarm_side_effect)
+
+        arm_task = asyncio.create_task(
+            alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        )
+        await asyncio.wait_for(first_entered.wait(), timeout=2)
+        disarm_task = asyncio.create_task(alarm.async_alarm_disarm())
+        await asyncio.sleep(0)
+        assert alarm._operation.has_waiters is True
+        release_first.set()
+        await asyncio.gather(arm_task, disarm_task)
+
+        assert sent == ["ARM1"]
+        assert alarm._force_context is None
+        assert alarm._operation.has_waiters is False
+
+    async def test_auto_force_skips_retry_when_disarm_is_waiting_from_armed_perimeter(
+        self,
+    ):
+        """With Perimeter armed ('E'), queued disarm skips forced ARM1 and sends DARMPERI."""
+        config = {
+            "map_home": PERI_DEFAULTS["map_home"],
+            "map_away": PERI_DEFAULTS["map_away"],
+            "map_night": PERI_DEFAULTS["map_night"],
+            "map_custom": PERI_DEFAULTS["map_custom"],
+            "scan_interval": 120,
+            "force_arm_notifications": True,
+            "auto_force_arm": True,
+            "auto_force_arm_active": {"123456": True},
+        }
+        alarm = make_alarm(config=config, has_peri=True)
+        alarm._state = AlarmControlPanelState.ARMED_CUSTOM_BYPASS
+        alarm._last_state = AlarmControlPanelState.ARMED_CUSTOM_BYPASS
+        alarm._last_proto_code = "E"
+        alarm.coordinator.record_confirmed_proto_code("E")
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+        sent: list[str] = []
+
+        async def arm_side_effect(
+            installation,
+            command,
+            *,
+            force_arming_remote_id=None,
+            suid=None,
+            poll_timeout=None,
+            **_kwargs,
+        ):
+            sent.append(f"FORCE:{command}" if force_arming_remote_id else command)
+            first_entered.set()
+            await release_first.wait()
+            raise ArmingExceptionError(
+                "ref-1",
+                "suid-1",
+                [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                allow_forcing=True,
+            )
+
+        async def disarm_side_effect(
+            installation, command, *, poll_timeout=None, **_kwargs
+        ):
+            sent.append(command)
+            return OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="D",
+                protom_response_date="",
+            )
+
+        alarm.client.arm_alarm = AsyncMock(side_effect=arm_side_effect)
+        alarm.client.disarm_alarm = AsyncMock(side_effect=disarm_side_effect)
+
+        arm_task = asyncio.create_task(
+            alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        )
+        await asyncio.wait_for(first_entered.wait(), timeout=2)
+        disarm_task = asyncio.create_task(alarm.async_alarm_disarm())
+        await asyncio.sleep(0)
+        assert alarm._operation.has_waiters is True
+        release_first.set()
+        await asyncio.gather(arm_task, disarm_task)
+
+        assert sent == ["ARM1", "DARMPERI"]
+        assert alarm._force_context is None
+        assert alarm._operation.has_waiters is False
+
+    async def test_auto_force_skips_retry_when_newer_arm_is_waiting(self):
+        """A later arm on the same panel cancels the first arm's forced retry."""
+        alarm = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        alarm._last_proto_code = "D"
+        alarm.coordinator.record_confirmed_proto_code("D")
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+        sent: list[str] = []
+
+        async def arm_side_effect(
+            installation,
+            command,
+            *,
+            force_arming_remote_id=None,
+            suid=None,
+            poll_timeout=None,
+            **_kwargs,
+        ):
+            sent.append(f"FORCE:{command}" if force_arming_remote_id else command)
+            if len(sent) == 1:
+                first_entered.set()
+                await release_first.wait()
+                raise ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                )
+            return OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="P",
+                protom_response_date="",
+            )
+
+        alarm.client.arm_alarm = AsyncMock(side_effect=arm_side_effect)
+
+        arm_away_task = asyncio.create_task(
+            alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        )
+        await asyncio.wait_for(first_entered.wait(), timeout=2)
+        arm_home_task = asyncio.create_task(
+            alarm.set_arm_state(AlarmControlPanelState.ARMED_HOME)
+        )
+        await asyncio.sleep(0)
+        release_first.set()
+        await asyncio.gather(arm_away_task, arm_home_task)
+
+        assert sent[0] == "ARM1"
+        assert not any(cmd.startswith("FORCE:") for cmd in sent)
+        assert sent[1] == "ARMDAY1"
+
+    async def test_auto_force_skips_retry_when_sibling_command_is_waiting(self):
+        """A queued command on a sibling panel stops the forced retry on Main."""
+        alarm = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        alarm._last_proto_code = "D"
+        alarm.coordinator.record_confirmed_proto_code("D")
+        sibling = make_alarm(
+            config=alarm._config, panel_cls=InteriorVerisureOwaAlarmPanel
+        )
+        sibling.coordinator = alarm.coordinator
+        sibling.hass = alarm.hass
+        sibling._state = AlarmControlPanelState.DISARMED
+        sibling._last_state = AlarmControlPanelState.DISARMED
+        sibling._last_proto_code = "D"
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+        sent: list[str] = []
+
+        async def arm_side_effect(
+            installation,
+            command,
+            *,
+            force_arming_remote_id=None,
+            suid=None,
+            poll_timeout=None,
+            **_kwargs,
+        ):
+            sent.append(f"FORCE:{command}" if force_arming_remote_id else command)
+            first_entered.set()
+            await release_first.wait()
+            raise ArmingExceptionError(
+                "ref-1",
+                "suid-1",
+                [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                allow_forcing=True,
+            )
+
+        async def sibling_arm(
+            installation,
+            command,
+            *,
+            force_arming_remote_id=None,
+            suid=None,
+            poll_timeout=None,
+            **_kwargs,
+        ):
+            sent.append(f"SIBLING:{command}")
+            return OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="P",
+                protom_response_date="",
+            )
+
+        alarm.client.arm_alarm = AsyncMock(side_effect=arm_side_effect)
+        sibling.client.arm_alarm = AsyncMock(side_effect=sibling_arm)
+
+        arm_task = asyncio.create_task(
+            alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        )
+        await asyncio.wait_for(first_entered.wait(), timeout=2)
+        sibling_task = asyncio.create_task(sibling.async_alarm_arm_home())
+        await asyncio.sleep(0)
+        assert alarm._operation.has_waiters is True
+        release_first.set()
+        await asyncio.gather(arm_task, sibling_task)
+
+        assert sent == ["ARM1", "SIBLING:ARMDAY1"]
+
+    async def test_auto_force_still_retries_when_repeat_arm_is_ignored(self):
+        """An ignored repeat press of the same mode does not cancel the forced retry."""
+        alarm = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        alarm._last_proto_code = "D"
+        alarm.coordinator.record_confirmed_proto_code("D")
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+        sent: list[str] = []
+
+        async def arm_side_effect(
+            installation,
+            command,
+            *,
+            force_arming_remote_id=None,
+            suid=None,
+            poll_timeout=None,
+            **_kwargs,
+        ):
+            sent.append(f"FORCE:{command}" if force_arming_remote_id else command)
+            if not force_arming_remote_id:
+                first_entered.set()
+                await release_first.wait()
+                raise ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                )
+            return OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="T",
+                protom_response_date="",
+            )
+
+        alarm.client.arm_alarm = AsyncMock(side_effect=arm_side_effect)
+        alarm._notify_force_armed = MagicMock()
+
+        first_task = asyncio.create_task(
+            alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        )
+        await asyncio.wait_for(first_entered.wait(), timeout=2)
+        # Repeat press returns early before wait_idle() so has_waiters stays False.
+        await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        assert alarm._operation.has_waiters is False
+        release_first.set()
+        await first_task
+
+        assert sent == ["ARM1", "FORCE:ARM1"]
+        alarm._notify_force_armed.assert_called_once()
+
+    async def test_auto_force_retry_verisure_error_preserves_original_exception(self):
+        """If the forced retry raises VerisureOwaError, restore force context and sensors."""
+        alarm = self._make_panel(
+            gate_enabled=True,
+            active=True,
+            allow_forcing=True,
+            retry_raises=VerisureOwaError("panel busy"),
+        )
+        alarm._notify_force_armed = MagicMock()
+
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ) as mock_inject:
+            await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+
+        assert alarm.client.arm_alarm.await_count == 2
+        assert alarm._force_context is not None
+        assert alarm._force_context["reference_id"] == "ref-1"
+        assert alarm._attr_extra_state_attributes["force_arm_available"] is True
+        alarm._notify_force_armed.assert_not_called()
+        exc_events = [
+            c
+            for c in alarm.hass.bus.async_fire.call_args_list
+            if c.args[0] == "verisure_owa_arming_exception"
+        ]
+        assert len(exc_events) == 1
+        assert exc_events[0].args[1]["allow_forcing"] is True
+        assert "auto_forced" not in exc_events[0].args[1]
+        mock_inject.assert_awaited_once()
+        assert (
+            mock_inject.await_args.kwargs["category"] == ActivityCategory.ARMING_FAILED
+        )
+        assert "Arm failed: panel busy" in mock_inject.await_args.kwargs["alias"]
+        assert len(mock_inject.await_args.kwargs["exceptions"]) == 3
+
+        # User can still retry manually with the preserved force context.
+        alarm.client.arm_alarm = AsyncMock(
+            return_value=OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="T",
+                protom_response_date="",
+            )
+        )
+        await alarm.async_force_arm()
+        assert alarm._state == AlarmControlPanelState.ARMED_AWAY
+        assert alarm._force_context is None
+
+    async def test_auto_force_retry_timeout_records_bypassed_exceptions(self):
+        """If the forced retry times out, record the bypassed sensors and notify."""
+        alarm = self._make_panel(
+            gate_enabled=True,
+            active=True,
+            allow_forcing=True,
+            retry_raises=OperationTimeoutError("not confirmed"),
+        )
+        alarm._notify_force_armed = MagicMock()
+
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ) as mock_inject:
+            await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+
+        assert alarm._state == AlarmControlPanelState.ARMED_AWAY
+        assert alarm._attr_extra_state_attributes.get("state_provisional") is True
+        assert alarm._force_context is None
+        mock_inject.assert_awaited_once()
+        assert (
+            mock_inject.await_args.kwargs["category"]
+            == ActivityCategory.ARMED_WITH_EXCEPTIONS
+        )
+        assert len(mock_inject.await_args.kwargs["exceptions"]) == 3
+        exc_events = [
+            c
+            for c in alarm.hass.bus.async_fire.call_args_list
+            if c.args[0] == "verisure_owa_arming_exception"
+        ]
+        assert len(exc_events) == 1
+        assert exc_events[0].args[1]["auto_forced"] is True
+        assert exc_events[0].args[1]["allow_forcing"] is False
+        alarm._notify_force_armed.assert_called_once()
+
+    async def test_auto_force_retry_timeout_with_empty_exceptions_still_records_and_notifies(
+        self,
+    ):
+        """Even when the panel returns no sensor details ([]), timeout records, fires, and notifies."""
+        alarm = self._make_panel(
+            gate_enabled=True,
+            active=True,
+            allow_forcing=True,
+            retry_raises=OperationTimeoutError("not confirmed"),
+        )
+        alarm.client.arm_alarm = AsyncMock(
+            side_effect=[
+                ArmingExceptionError("ref-1", "suid-1", [], allow_forcing=True),
+                OperationTimeoutError("not confirmed"),
+            ]
+        )
+        alarm._notify_force_armed = MagicMock()
+
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ) as mock_inject:
+            await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+
+        assert alarm._state == AlarmControlPanelState.ARMED_AWAY
+        assert alarm._attr_extra_state_attributes.get("state_provisional") is True
+        mock_inject.assert_awaited_once()
+        assert (
+            mock_inject.await_args.kwargs["category"]
+            == ActivityCategory.ARMED_WITH_EXCEPTIONS
+        )
+        assert (
+            mock_inject.await_args.kwargs["alias"]
+            == "Armed with exceptions (unconfirmed)"
+        )
+        assert mock_inject.await_args.kwargs["exceptions"] is None
+        exc_events = [
+            c
+            for c in alarm.hass.bus.async_fire.call_args_list
+            if c.args[0] == "verisure_owa_arming_exception"
+        ]
+        assert len(exc_events) == 1
+        assert exc_events[0].args[1]["auto_forced"] is True
+        assert exc_events[0].args[1]["allow_forcing"] is False
+        assert exc_events[0].args[1]["zones"] == []
+        alarm._notify_force_armed.assert_called_once_with([])
+
+    async def test_set_auto_force_arm_skips_state_write_for_disabled_sibling(self):
+        """A disabled sibling (hass is None) updates in memory without aborting the loop."""
+        main = self._make_panel(gate_enabled=True, active=True)
+        interior = make_alarm(
+            config=main._config, panel_cls=InteriorVerisureOwaAlarmPanel
+        )
+        interior.coordinator = main.coordinator
+        interior.hass = main.hass
+        interior._auto_force_active = True
+        interior._attr_extra_state_attributes["auto_force_arm_active"] = True
+        interior.hass.data = {
+            DOMAIN: {
+                "entry-1": {
+                    "combined_alarm_panels": {"123456": main},
+                    "axis_alarm_panels": {"123456": {"interior": interior}},
+                }
+            }
+        }
+        main.hass = None  # Simulate entity disabled in the entity registry.
+        # Drop make_alarm()'s instance stub so `main` uses the real
+        # Entity.async_write_ha_state (raises RuntimeError when hass is None).
+        main.__dict__.pop("async_write_ha_state", None)
+        with pytest.raises(RuntimeError):
+            main.async_write_ha_state()
+        interior.async_write_ha_state = MagicMock()
+
+        await interior.async_set_auto_force_arm(False)
+
+        assert main._auto_force_active is False
+        assert main._attr_extra_state_attributes["auto_force_arm_active"] is False
+        assert interior._auto_force_active is False
+        assert interior._attr_extra_state_attributes["auto_force_arm_active"] is False
+        interior.async_write_ha_state.assert_called_once()
 
     async def test_auto_force_skips_when_panel_forbids_forcing(self):
         """allowForcing=False never retries even when auto-force is active."""

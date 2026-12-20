@@ -252,11 +252,17 @@ class InstallationOperation:
         self.kind: OperationKind | None = None
         self.panels: frozenset[object] = frozenset()
         self.mode: str | None = None
+        self._waiters: int = 0
 
     @property
     def running(self) -> bool:
         """True from ``begin`` until ``end``."""
         return not self._idle.is_set()
+
+    @property
+    def has_waiters(self) -> bool:
+        """True while another command is queued waiting for this operation."""
+        return self._waiters > 0
 
     def begin(
         self, kind: OperationKind, panels: Iterable[object], mode: str | None = None
@@ -278,7 +284,11 @@ class InstallationOperation:
 
     async def wait_idle(self) -> None:
         """Return once no operation runs."""
-        await self._idle.wait()
+        self._waiters += 1
+        try:
+            await self._idle.wait()
+        finally:
+            self._waiters -= 1
 
 
 class AlarmCoordinator(DataUpdateCoordinator[AlarmStatusData]):

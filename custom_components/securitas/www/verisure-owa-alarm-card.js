@@ -22,7 +22,7 @@
  */
 
 import { createTextField, escHtml, resolveEntityName } from "./verisure-owa-card-utils.js?v=40267799-5.13.0";
-import { notifyActionFailure } from "./verisure-owa-arm-exception.js?v=8768ae86-5.13.0";
+import { notifyActionFailure } from "./verisure-owa-arm-exception.js?v=bb3c388b-5.13.0";
 import {
   _t,
   STATE_CFG,
@@ -43,7 +43,7 @@ import {
   deprecationNoticeDismissed,
   dismissDeprecationNotice,
   reportDeprecatedElement,
-} from "./verisure-owa-alarm-shared.js?v=2c73ce28-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=c0c492da-5.13.0";
 
 // Re-export the public helper API so existing imports of these names from
 // this module keep working.
@@ -53,7 +53,7 @@ export {
   ARM_ACTIONS,
   defaultArmState,
   alarmEntitySuggestion,
-} from "./verisure-owa-alarm-shared.js?v=2c73ce28-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=c0c492da-5.13.0";
 
 // The lightweight chip/badge are defined in verisure-owa-alarm-chip.js, which
 // the integration registers as a SEPARATE Lovelace resource so the
@@ -463,7 +463,7 @@ class VerisureOwaAlarmCard extends HTMLElement {
       if (hasCode) {
         this._startPinEntry({ service: "alarm_disarm", labelKey: "disarm" });
       } else {
-        this._hass.callService("alarm_control_panel", "alarm_disarm", { entity_id: entity });
+        this._callAlarmService("alarm_disarm", { entity_id: entity });
       }
       return;
     }
@@ -474,14 +474,22 @@ class VerisureOwaAlarmCard extends HTMLElement {
       if (hasCode && codeArmRequired) {
         this._startPinEntry({ service: armDef.service, labelKey: armDef.labelKey });
       } else {
-        this._hass.callService("alarm_control_panel", armDef.service, { entity_id: entity });
+        this._callAlarmService(armDef.service, { entity_id: entity });
       }
     }
   }
 
+  _callAlarmService(service, data) {
+    Promise.resolve(
+      this._hass.callService("alarm_control_panel", service, data),
+    ).catch((error) => {
+      notifyActionFailure(this._hass, this, error);
+    });
+  }
+
   _submitPin(entity) {
     if (!this._pendingAction || !this._pin) return;
-    this._hass.callService("alarm_control_panel", this._pendingAction.service, {
+    this._callAlarmService(this._pendingAction.service, {
       entity_id: entity,
       code: this._pin,
     });

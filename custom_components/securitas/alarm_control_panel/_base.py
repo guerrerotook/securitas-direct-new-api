@@ -428,7 +428,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         """Update this panel's in-memory active flag and push HA state."""
         self._auto_force_active = enabled
         self._attr_extra_state_attributes["auto_force_arm_active"] = enabled
-        self.async_write_ha_state()
+        if self.hass is not None:
+            self.async_write_ha_state()
 
     async def async_set_auto_force_arm(self, enabled: bool) -> None:
         """Turn server-side auto-force-arm on or off for this installation.
@@ -1486,17 +1487,15 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         force_arming_remote_id: str | None = None,
         suid: str | None = None,
         bypassed_exceptions: list[dict[str, Any]] | None = None,
-        notify_forced: bool = False,
     ) -> None:
         """Set the arm state using the command resolver.
 
         When server-side auto-force-arm is active and a plain arm hits a
         forceable ``ArmingExceptionError``, this method retries once with the
         exception's ``reference_id`` and ``suid`` inside the same operation
-        lock and sends the "force-armed" confirmation on success.
-
-        ``notify_forced`` requests the confirmation notification on success
-        for an already-forced arm caller (manual Force Arm leaves it False).
+        lock (unless another command is already waiting), emits
+        ``verisure_owa_arming_exception`` with ``auto_forced=True`` and
+        ``allow_forcing=False``, and sends the "force-armed" confirmation.
         """
         # Capture the calling user's context up-front — HA expires
         # `self._context` ~1 s after async_set_context, and waiting for a
@@ -1531,9 +1530,10 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # (pyright reportPossiblyUnbound); it is always set before the awaited
         # transition that can raise OperationTimeoutError.
         target: AlarmState | None = None
+        first_exc: ArmingExceptionError | None = None
         armed_with_exceptions = bool(force_arming_remote_id)
         effective_bypassed = bypassed_exceptions
-        effective_notify_forced = notify_forced
+        auto_forced = False
         self._operation.begin("arm", [self], mode)
         try:
             self._force_state(AlarmControlPanelState.ARMING)
@@ -1549,19 +1549,26 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                         and exc.allow_forcing
                         and self._auto_force_is_active
                     ):
+                        if self._operation.has_waiters or press != self._arm_presses:
+                            _LOGGER.debug(
+                                "Auto-force retry skipped for %s: another command is waiting",
+                                self.installation.number,
+                            )
+                            raise
                         _LOGGER.info(
                             "Auto-force-arming %s: overriding exceptions %s",
                             self.installation.number,
                             [e.get("alias") for e in exc.exceptions],
                         )
+                        first_exc = exc
+                        armed_with_exceptions = True
+                        effective_bypassed = list(exc.exceptions)
+                        auto_forced = True
                         result = await self._execute_transition(
                             target,
                             force_arming_remote_id=exc.reference_id,
                             suid=exc.suid,
                         )
-                        armed_with_exceptions = True
-                        effective_bypassed = list(exc.exceptions)
-                        effective_notify_forced = True
                     else:
                         raise
             except _UnrecognisedStateError as err:
@@ -1610,18 +1617,35 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 context=user_context,
                 exceptions=forced_excs,
             )
-            # Confirm a successful auto-forced arm — gated by the same
-            # force-arm-notifications toggle, and by effective_notify_forced so
-            # only the auto path confirms (a manual Force Arm tap does not).
-            if (
-                armed_with_exceptions
-                and effective_notify_forced
-                and self._notifications_enabled
-            ):
+            # Notify automations and confirm a successful auto-forced arm —
+            # the event always fires (with auto_forced=True and
+            # allow_forcing=False, no force context stored), while the built-in
+            # confirmation notification stays gated by the notifications toggle.
+            if auto_forced and first_exc is not None:
+                self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
+            if auto_forced and self._notifications_enabled:
                 self._notify_force_armed(effective_bypassed or [])
         except OperationTimeoutError as err:
             assert target is not None  # set before the transition that raised
             await self._handle_operation_timeout(err, verb="arm", target=target)
+            if armed_with_exceptions:
+                timeout_excs = (
+                    [_to_activity_exception(e) for e in effective_bypassed]
+                    if effective_bypassed
+                    else None
+                )
+                await inject_ha_event(
+                    self.hass,
+                    self._installation,
+                    category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+                    alias="Armed with exceptions (unconfirmed)",
+                    context=user_context,
+                    exceptions=timeout_excs,
+                )
+            if auto_forced and first_exc is not None:
+                self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
+            if auto_forced and self._notifications_enabled:
+                self._notify_force_armed(effective_bypassed or [])
         except ArmingExceptionError as exc:
             self._set_force_context(exc, mode)
             answered = self._show_last_arm_result()
@@ -1641,13 +1665,32 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 exceptions=[_to_activity_exception(e) for e in exc.exceptions],
             )
         except VerisureOwaError as err:
-            self._show_last_arm_result()
-            _LOGGER.error(
-                "Arm failed for %s: %s", self.installation.number, err.log_detail()
-            )
-            self._handle_arm_disarm_error(err, "arm_failed")
-            self.async_write_ha_state()
-            await self._add_arm_failed_activity(err, user_context)
+            if first_exc is not None:
+                self._set_force_context(first_exc, mode)
+                answered = self._show_last_arm_result()
+                _LOGGER.error(
+                    "Arm failed for %s: %s", self.installation.number, err.log_detail()
+                )
+                self._handle_arm_disarm_error(err, "arm_failed")
+                self._fire_arming_exception_event(first_exc, mode)
+                self.async_write_ha_state()
+                if answered:
+                    await self.coordinator.async_request_refresh()
+                await self._add_arm_failed_activity(
+                    err,
+                    user_context,
+                    exceptions=[
+                        _to_activity_exception(e) for e in first_exc.exceptions
+                    ],
+                )
+            else:
+                self._show_last_arm_result()
+                _LOGGER.error(
+                    "Arm failed for %s: %s", self.installation.number, err.log_detail()
+                )
+                self._handle_arm_disarm_error(err, "arm_failed")
+                self.async_write_ha_state()
+                await self._add_arm_failed_activity(err, user_context)
         except HomeAssistantError:
             self._state = self._last_state
             self.async_write_ha_state()
@@ -1656,7 +1699,10 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             self._operation.end()
 
     async def _add_arm_failed_activity(
-        self, err: VerisureOwaError, context: Context | None
+        self,
+        err: VerisureOwaError,
+        context: Context | None,
+        exceptions: list[ActivityException] | None = None,
     ) -> None:
         """Add an "Arm failed" entry to the activity log."""
         await inject_ha_event(
@@ -1665,6 +1711,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             category=ActivityCategory.ARMING_FAILED,
             alias=f"Arm failed: {err}",
             context=context,
+            exceptions=exceptions,
         )
 
     def _show_last_arm_result(self) -> bool:
@@ -1697,26 +1744,36 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._schedule_force_arm_expiry()
 
     def _fire_arming_exception_event(
-        self, exc: ArmingExceptionError, mode: str
+        self,
+        exc: ArmingExceptionError,
+        mode: str,
+        *,
+        auto_forced: bool = False,
     ) -> None:
         """Fire the arming-exception event under both ``verisure_owa_*`` and ``securitas_*``.
 
         ``fire_event`` emits both names with identical payloads. User
         automations listening to either name continue to work; docs
         recommend the ``verisure_owa_arming_exception`` form.
+
+        When ``auto_forced`` is True, the payload marks ``auto_forced: True``
+        and sets ``allow_forcing: False`` so automations cannot trigger a
+        second force-arm.
         """
         zones = [entry["alias"] for entry in _group_arm_exceptions(exc.exceptions)]
-        payload = {
+        payload: dict[str, Any] = {
             "entity_id": self.entity_id,
             "mode": mode,
             "zones": zones,
-            "allow_forcing": exc.allow_forcing,
+            "allow_forcing": False if auto_forced else exc.allow_forcing,
             "details": {
                 "installation": self.installation.number,
                 "exceptions": exc.exceptions,
             },
             "_event_id": str(uuid.uuid4()),
         }
+        if auto_forced:
+            payload["auto_forced"] = True
         fire_event(self.hass, "arming_exception", payload)
 
     def _fire_force_arm_expired_event(self) -> None:
@@ -2001,6 +2058,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             """Handle arming exception event for this entity."""
             if event.data.get("entity_id") != self.entity_id:
                 return
+            if event.data.get("auto_forced"):
+                return
             eid = event.data.get("_event_id")
             if eid is not None and eid == self._last_handled_event_id:
                 return
@@ -2266,7 +2325,6 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             force_arming_remote_id=ref_id,
             suid=suid,
             bypassed_exceptions=bypassed,
-            notify_forced=False,
         )
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:

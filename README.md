@@ -129,7 +129,7 @@ After setup, change settings via **Settings → Integrations → Verisure OWA �
 | | Require PIN for lock operations | No | When enabled, the same local PIN must be supplied on every lock, unlock, or open call for any smart lock on this installation — **including from your own automations and scripts, which will fail until they pass a `code`**. No effect if no PIN is set. The integration's own [auto-lock-on-arm and auto-disarm-on-unlock](#lock-automations) automations are unaffected. See [Requiring a PIN for lock operations](#requiring-a-pin-for-lock-operations). |
 | **Force-arm notifications** | Notify service | _(none)_ | A `notify` service to call when arming is blocked. Pick a mobile app notify service to receive an actionable notification with **Force Arm** and **Cancel** buttons. |
 | | Built-in force-arm notifications | Yes | When enabled (default), the integration creates persistent and mobile notifications when arming is blocked. Disable to handle the `verisure_owa_arming_exception` event from your own automations. See [Force Arming (advanced)](#force-arming-advanced). |
-| | Offer an auto-force-arm tick box in the alarm controls | No | Off by default. When enabled, the alarm's More Info dialog and a [Tile card](#tile-card) with **Alarm modes** and the **Verisure OWA Open Sensors** feature (and the deprecated alarm card) show a **"force-arm past open sensors"** tick box; with it ticked, an arm you start from the buttons next to it auto-forces past open doors/windows instead of waiting for you to confirm. The tick is remembered per device in the browser. Leave off where your panel doesn't support force-arming (Spain has been observed). See [Auto-force-arm tick box](#auto-force-arm-tick-box). |
+| | Offer an auto-force-arm tick box in the alarm controls | No | Off by default. When enabled, the alarm's More Info dialog and a [Tile card](#tile-card) with **Alarm modes** and the **Verisure OWA Open Sensors** feature (and the deprecated alarm card) show an **"Automatically force-arm past sensor exceptions"** tick box; ticking it turns on a server-side setting persisted per installation (without reloading) and synced across all screens, voice assistants, and automations (also toggleable via `verisure_owa.set_auto_force_arm`). When on, any arm that hits a forceable exception — open doors/windows, low battery, or supervision warnings — retries once with force automatically inside the integration instead of waiting for confirmation. Leave off where your panel doesn't support force-arming (Spain has been observed). See [Auto-force-arm tick box](#auto-force-arm-tick-box). |
 | **Additional sub-panels** _(only when supported)_ | Enable Perimeter-only panel | No | Adds a `<alias> Perimeter` alarm panel that controls the perimeter circuit only. Visible only on installations with perimeter sensors. |
 | | Enable Annex-only panel | No | Adds an `<alias> Annex` alarm panel that controls the annex circuit only. Visible only on installations with an annex zone. |
 | | Enable Interior-only panel | No | Adds an `<alias> Interior` alarm panel that controls the interior circuit only. Visible whenever any sibling circuit is supported. |
@@ -683,7 +683,8 @@ The tick box controls a server-side setting (`auto_force_arm_active`, persisted 
 | `entity_id` | The alarm panel entity that failed to arm. |
 | `mode` | The HA state that was attempted (`armed_away`, `armed_home`, …). |
 | `zones` | Open zone names, e.g. `["Kitchen window", "Bedroom sensor"]`. |
-| `allow_forcing` | Whether this panel permits force-arming past the listed sensors. |
+| `allow_forcing` | Whether this panel permits force-arming past the listed sensors (`false` when `auto_forced` is `true`, since the integration already forced the arm). |
+| `auto_forced` | `true` when server-side auto-force-arm already retried and forced this arm automatically; omitted otherwise. No force-arm context is stored when `auto_forced` is `true`, so calling `verisure_owa.force_arm` is a no-op. |
 | `details.installation` | The Verisure installation number. |
 | `details.exceptions` | Full exception list from the API (`status`, `deviceType`, `alias`, where `status` is `"0"` open, `"2"` low battery, `"4"` supervision). |
 
@@ -725,14 +726,17 @@ Disable **Built-in force-arm notifications** in the integration options, then tr
       event_type: verisure_owa_arming_exception
   conditions:
     - condition: template
-      value_template: "{{ trigger.event.data.mode == 'armed_away' }}"
+      value_template: >-
+        {{ trigger.event.data.mode == 'armed_away'
+           and trigger.event.data.allow_forcing
+           and not trigger.event.data.get('auto_forced', false) }}
   actions:
     - action: verisure_owa.force_arm
       target:
         entity_id: "{{ trigger.event.data.entity_id }}"
 ```
 
-The `zones` field on the event makes it easy to send a custom notification with the open zone names, or to branch by mode (force-arm Away, only notify on Night, etc.).
+The `zones` field on the event makes it easy to send a custom notification with the open zone names, or to branch by mode (force-arm Away, only notify on Night, etc.). If you also use server-side auto-force-arm, check `trigger.event.data.get('auto_forced', false)` to distinguish an arm that was already forced automatically from one that is still waiting for confirmation.
 
 ### Notifying multiple people
 

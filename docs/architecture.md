@@ -532,12 +532,19 @@ The recorded code becomes unconfirmed (`mark_confirmed_provisional()`) after a c
    a. Persistent notification: lists each open sensor by name, explains how to force-arm
    b. Mobile notification (if notify_group configured): short message with
       Force Arm / Cancel action buttons
-   c. Exception: if an auto-force asked for the prompt to be held back (and
-      the panel allows forcing), a and b are NOT sent now. Instead
-      _schedule_suppressed_prompt_fallback() sends them 15 s later, unless
-      the force has resolved by then (_wipe_force_arm_state() and entity
-      removal cancel the timer), and only if force_arm_notifications is
-      still enabled when it fires
+   c. Server-side auto-force-arm: if CONF_AUTO_FORCE_ARM and
+      auto_force_arm_active are both enabled, allow_forcing is True, and no
+      newer command is waiting on InstallationOperation (has_waiters is False
+      and press == _arm_presses), set_arm_state() retries once inside the same
+      operation lock with the exception's reference_id and suid. On success (or
+      unconfirmed timeout), it fires verisure_owa_arming_exception with
+      auto_forced=True and allow_forcing=False (no _force_context stored), the
+      built-in handler skips auto_forced events, and _notify_force_armed() sends
+      the confirmation when force_arm_notifications is enabled. If the forced
+      retry fails with VerisureOwaError, _force_context and the blocking event
+      are restored from the first exception and the activity entry carries its
+      sensors; if it times out, ARMED_WITH_EXCEPTIONS records the bypassed
+      sensors.
 5. If an earlier command of this arm was answered (_last_arm_result), show
    that answer and request a coordinator refresh so the other panels catch
    up; otherwise the state reverts to _last_state

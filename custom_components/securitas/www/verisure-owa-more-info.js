@@ -6,7 +6,7 @@
 // auto-force-arm toggle, shared with the Tile feature and synced across all
 // screens, voice commands, and automations.
 
-import { AutoForceTickBox } from "./verisure-owa-arm-exception.js?v=8768ae86-5.13.0";
+import { AutoForceTickBox } from "./verisure-owa-arm-exception.js?v=bb3c388b-5.13.0";
 
 class VerisureOwaMoreInfo extends HTMLElement {
   constructor() {
@@ -115,7 +115,7 @@ class VerisureOwaMoreInfo extends HTMLElement {
 
   // ── Auto-force-arm (server-side) ─────────────────────────────────────────
   _resolvedStateObj() {
-    const entityId = this._autoForce.entityId;
+    const entityId = this._stateObj?.entity_id || this._autoForce.entityId;
     return (entityId && this._hass?.states?.[entityId]) || this._stateObj || null;
   }
 

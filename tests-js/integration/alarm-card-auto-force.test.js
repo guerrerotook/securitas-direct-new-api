@@ -168,4 +168,48 @@ describe("card arm dispatch delegates auto-force to the server", () => {
       code: "1234",
     });
   });
+
+  it("notifies action failure when arm service call rejects", async () => {
+    const callService = vi.fn().mockRejectedValue(new Error("arm failed"));
+    const card = mountAlarmCard({
+      hass: makeHass({ callService, states: { [ENTITY]: disarmed() } }),
+    });
+    const notified = vi.fn();
+    card.addEventListener("hass-notification", notified);
+
+    card.shadowRoot.querySelector('[data-action="arm_away"]').click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(notified).toHaveBeenCalledOnce();
+    expect(notified.mock.calls[0][0].detail.message).toContain("arm failed");
+  });
+
+  it("notifies action failure when PIN submission rejects after keypad closes", async () => {
+    const callService = vi.fn().mockRejectedValue(new Error("invalid PIN"));
+    const card = mountAlarmCard({
+      hass: makeHass({
+        callService,
+        states: {
+          [ENTITY]: disarmed({
+            codeFormat: "number",
+            codeArmRequired: true,
+          }),
+        },
+      }),
+    });
+    const notified = vi.fn();
+    card.addEventListener("hass-notification", notified);
+
+    card.shadowRoot.querySelector('[data-action="arm_away"]').click();
+    const input = card.shadowRoot.getElementById("pin-keyboard-input");
+    input.value = "9999";
+    input.dispatchEvent(new Event("input"));
+    card.shadowRoot.querySelector('[data-action="confirm-pin"]').click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(notified).toHaveBeenCalledOnce();
+    expect(notified.mock.calls[0][0].detail.message).toContain("invalid PIN");
+  });
 });

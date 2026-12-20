@@ -16,8 +16,8 @@ import {
   migrateCompactAlarmConfig,
   reportDeprecatedElement,
   TRANSLATIONS,
-} from "./verisure-owa-alarm-shared.js?v=2c73ce28-5.13.0";
-import { AutoForceTickBox, hassLanguage } from "./verisure-owa-arm-exception.js?v=8768ae86-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=c0c492da-5.13.0";
+import { AutoForceTickBox, hassLanguage } from "./verisure-owa-arm-exception.js?v=bb3c388b-5.13.0";
 import { resolveEntityName } from "./verisure-owa-card-utils.js?v=40267799-5.13.0";
 
 const BADGE_DEFAULT_CONFIG = {
@@ -362,7 +362,7 @@ class VerisureOwaAlarmBadge extends HTMLElement {
   getCardSize() { return 1; }
 
   static async getConfigElement() {
-    await import("./verisure-owa-alarm-badge-editor.js?v=3ba4dde9-5.13.0");
+    await import("./verisure-owa-alarm-badge-editor.js?v=f332a252-5.13.0");
     return document.createElement("verisure-owa-alarm-badge-editor");
   }
 

@@ -246,6 +246,117 @@ describe("AutoForceTickBox (server-side toggle shared by More Info and the Tile)
     expect(notified).toHaveBeenCalledOnce();
   });
 
+  it("resets optimistic tick when switching to another alarm with the same server state", () => {
+    let resolveToggle;
+    const callService = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveToggle = resolve;
+        }),
+    );
+    const hass = makeHass({ callService });
+    const box = new AutoForceTickBox();
+
+    // Tick A optimistically (server still reports false), then switch to B (also false).
+    box.update({ entityId: ENTITY, stateObj: stateOf({ autoForceArmActive: false }), hass });
+    box.label.click();
+    expect(box.checkbox.checked).toBe(true);
+
+    box.update({
+      entityId: OTHER,
+      stateObj: stateOf({ entityId: OTHER, autoForceArmActive: false }),
+      hass,
+    });
+    expect(box.checkbox.checked).toBe(false);
+    resolveToggle();
+  });
+
+  it("resets optimistic untick and ignores stale rejection after switching alarms", async () => {
+    let rejectToggle;
+    const callService = vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          rejectToggle = reject;
+        }),
+    );
+    const hass = makeHass({ callService });
+    const box = new AutoForceTickBox();
+
+    // Untick A optimistically (server still reports true), then switch to B (also true).
+    box.update({ entityId: ENTITY, stateObj: stateOf({ autoForceArmActive: true }), hass });
+    box.label.click();
+    expect(box.checkbox.checked).toBe(false);
+
+    box.update({
+      entityId: OTHER,
+      stateObj: stateOf({ entityId: OTHER, autoForceArmActive: true }),
+      hass,
+    });
+    expect(box.checkbox.checked).toBe(true);
+
+    // Rejecting A's in-flight toggle must not overwrite B's checkbox.
+    box.update({
+      entityId: OTHER,
+      stateObj: stateOf({ entityId: OTHER, autoForceArmActive: false }),
+      hass,
+    });
+    expect(box.checkbox.checked).toBe(false);
+    rejectToggle(new Error("stale"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(box.checkbox.checked).toBe(false);
+  });
+
+  it("switching alarms while a toggle is in flight unlocks the new alarm and ignores stale completion", async () => {
+    const pending = [];
+    const callService = vi.fn(
+      () =>
+        new Promise((resolve, reject) => {
+          pending.push({ resolve, reject });
+        }),
+    );
+    const hass = makeHass({ callService });
+    const box = new AutoForceTickBox();
+    const notified = vi.fn();
+    box.field.addEventListener("hass-notification", notified);
+
+    box.update({ entityId: ENTITY, stateObj: stateOf({ autoForceArmActive: false }), hass });
+    box.label.click();
+    expect(box.checkbox.disabled).toBe(true);
+
+    // Switching to another alarm must clear the in-flight lock from the first alarm.
+    box.update({
+      entityId: OTHER,
+      stateObj: stateOf({ entityId: OTHER, autoForceArmActive: false }),
+      hass,
+    });
+    expect(box.checkbox.disabled).toBe(false);
+    expect(box.checkbox.checked).toBe(false);
+
+    // Start a second toggle on OTHER.
+    box.label.click();
+    expect(callService).toHaveBeenCalledTimes(2);
+    expect(callService).toHaveBeenLastCalledWith("verisure_owa", "set_auto_force_arm", {
+      entity_id: OTHER,
+      enabled: true,
+    });
+    expect(box.checkbox.disabled).toBe(true);
+
+    // Stale rejection from ENTITY must neither toast nor unlock OTHER's toggle.
+    pending[0].reject(new Error("stale error"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(notified).not.toHaveBeenCalled();
+    expect(box.checkbox.checked).toBe(true);
+    expect(box.checkbox.disabled).toBe(true);
+
+    // Completing OTHER's own request unlocks it normally.
+    pending[1].resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(box.checkbox.disabled).toBe(false);
+  });
+
   it("update() without a state hides the box and follows the given alarm", () => {
     const hass = makeHass();
     const box = new AutoForceTickBox();

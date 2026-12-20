@@ -135,6 +135,7 @@ export class AutoForceTickBox {
     this._hass = null;
     this._active = false;
     this._busy = false;
+    this._reqId = 0;
     this._key = null;
 
     this.field = document.createElement("div");
@@ -168,19 +169,25 @@ export class AutoForceTickBox {
 
   async _setEnabled(enabled) {
     if (!this._entityId || !this._hass?.callService || this._busy) return;
+    const entityId = this._entityId;
+    const reqId = ++this._reqId;
     this._busy = true;
     this.checkbox.disabled = true;
     try {
       await this._hass.callService("verisure_owa", "set_auto_force_arm", {
-        entity_id: this._entityId,
+        entity_id: entityId,
         enabled: enabled === true,
       });
     } catch (error) {
-      this.checkbox.checked = this._active;
-      notifyActionFailure(this._hass, this.field, error);
+      if (this._reqId === reqId) {
+        this.checkbox.checked = this._active;
+        notifyActionFailure(this._hass, this.field, error);
+      }
     } finally {
-      this._busy = false;
-      this.checkbox.disabled = false;
+      if (this._reqId === reqId) {
+        this._busy = false;
+        this.checkbox.disabled = false;
+      }
     }
   }
 
@@ -190,7 +197,13 @@ export class AutoForceTickBox {
   update({ entityId, stateObj, hass, allowed = () => true, keepWithoutState = false }) {
     this._hass = hass;
     if (entityId || !keepWithoutState) {
-      this._entityId = entityId || null;
+      const nextEntityId = entityId || null;
+      if (nextEntityId !== this._entityId) {
+        this._entityId = nextEntityId;
+        this._reqId += 1;
+        this._busy = false;
+        this.checkbox.disabled = false;
+      }
     }
     if (!stateObj && keepWithoutState) return !this.field.hidden;
     return this._render(stateObj, hass, allowed);
@@ -209,7 +222,7 @@ export class AutoForceTickBox {
     const active = stateObj?.attributes?.auto_force_arm_active === true;
     this._active = active;
     const lang = hassLanguage(hass);
-    const key = `${show}|${lang}|${active}`;
+    const key = `${this._entityId}|${show}|${lang}|${active}`;
     if (key === this._key) return show;
     this._key = key;
     this.field.hidden = !show;
