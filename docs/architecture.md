@@ -1110,7 +1110,7 @@ python scripts/ci_ha_install.py stable --requirements requirements_test.txt
 python -m pytest tests/
 ```
 
-Card tests, on Node 20 or newer:
+Card tests, on Node 26 or newer:
 
 ```bash
 npm ci
