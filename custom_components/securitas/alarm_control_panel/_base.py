@@ -144,35 +144,44 @@ def _modelled_state(proto_code: str | None) -> AlarmState | None:
     return PROTO_TO_ALARM_STATE.get(proto_code)
 
 
-def _dedupe_aliases(exceptions: list[dict[str, Any]]) -> list[str]:
-    """Return unique exception aliases in first-seen order."""
-    seen: set[str] = set()
-    aliases: list[str] = []
-    for exc in exceptions:
-        alias = str(exc.get("alias") or "unknown")
-        if alias not in seen:
-            seen.add(alias)
-            aliases.append(alias)
-    return aliases
-
-
 def _group_arm_exceptions(exceptions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Group raw exception dicts by (alias, device_type) preserving order."""
-    grouped: dict[tuple[str, str], list[str]] = {}
+    """Group raw exception dicts by (alias, device_type) when statuses differ.
+
+    Two entries with the same ``(alias, device_type)`` and different statuses
+    (e.g. a QR camera reporting both ``battery_low`` and ``supervision``) are
+    merged into one entry. Entries with the same ``(alias, device_type)`` and
+    the same status — or with no status — are kept separate because the API
+    sends no zone id and identical entries more likely represent two sensors
+    that share a name.
+    """
+    grouped: list[dict[str, Any]] = []
     for exc in exceptions:
         alias = str(exc.get("alias") or "unknown")
         device_type = str(exc.get("deviceType") or exc.get("device_type") or "")
-        statuses = grouped.setdefault((alias, device_type), [])
-        raw_status = str(exc.get("status") or "").strip()
+        raw_val = exc.get("status")
+        raw_status = "" if raw_val is None else str(raw_val).strip()
         if not raw_status:
+            grouped.append({"alias": alias, "device_type": device_type, "statuses": []})
             continue
-        status_key = ActivityException.model_validate(exc).status_key
-        if status_key not in statuses:
-            statuses.append(status_key)
-    return [
-        {"alias": alias, "device_type": device_type, "statuses": statuses}
-        for (alias, device_type), statuses in grouped.items()
-    ]
+        status_key = ActivityException(status=raw_status).status_key
+        for entry in grouped:
+            if (
+                entry["alias"] == alias
+                and entry["device_type"] == device_type
+                and entry["statuses"]
+                and status_key not in entry["statuses"]
+            ):
+                entry["statuses"].append(status_key)
+                break
+        else:
+            grouped.append(
+                {
+                    "alias": alias,
+                    "device_type": device_type,
+                    "statuses": [status_key],
+                }
+            )
+    return grouped
 
 
 def _has_non_open_exceptions(grouped: list[dict[str, Any]]) -> bool:
@@ -204,14 +213,7 @@ def _format_exception_lines(
                 lines.append(alias)
         return lines, non_open
 
-    seen: set[str] = set()
-    zones: list[str] = []
-    for zone in fallback_zones:
-        zone_str = str(zone)
-        if zone_str not in seen:
-            seen.add(zone_str)
-            zones.append(zone_str)
-    return zones, False
+    return [str(zone) for zone in fallback_zones], False
 
 
 # How long an auto-force-arm "suppress the next arm-exception prompt" request
@@ -1618,12 +1620,11 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             "allow_forcing": exc.allow_forcing,
             "created_at": datetime.datetime.now(),
         }
-        self._attr_extra_state_attributes["arm_exceptions"] = _dedupe_aliases(
-            exc.exceptions
-        )
-        self._attr_extra_state_attributes["arm_exception_details"] = (
-            _group_arm_exceptions(exc.exceptions)
-        )
+        grouped = _group_arm_exceptions(exc.exceptions)
+        self._attr_extra_state_attributes["arm_exceptions"] = [
+            entry["alias"] for entry in grouped
+        ]
+        self._attr_extra_state_attributes["arm_exception_details"] = grouped
         self._attr_extra_state_attributes["arm_exception_active"] = True
         self._attr_extra_state_attributes["force_arm_available"] = exc.allow_forcing
         self._schedule_force_arm_expiry()
@@ -1637,7 +1638,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         automations listening to either name continue to work; docs
         recommend the ``verisure_owa_arming_exception`` form.
         """
-        zones = _dedupe_aliases(exc.exceptions)
+        zones = [entry["alias"] for entry in _group_arm_exceptions(exc.exceptions)]
         payload = {
             "entity_id": self.entity_id,
             "mode": mode,
@@ -1661,7 +1662,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             "_fire_force_arm_expired_event called without a force_context"
         )
         exceptions = self._force_context.get("exceptions", [])
-        zones = _dedupe_aliases(exceptions)
+        zones = [entry["alias"] for entry in _group_arm_exceptions(exceptions)]
         payload = {
             "entity_id": self.entity_id,
             "mode": self._force_context["mode"],

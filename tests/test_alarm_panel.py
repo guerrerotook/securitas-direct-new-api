@@ -11737,7 +11737,6 @@ class TestExceptionGroupingAndFormatting:
 
     def test_groups_qr_low_battery_plus_supervision_once(self):
         from custom_components.securitas.alarm_control_panel._base import (
-            _dedupe_aliases,
             _group_arm_exceptions,
             _has_non_open_exceptions,
         )
@@ -11746,8 +11745,8 @@ class TestExceptionGroupingAndFormatting:
             {"status": "2", "deviceType": "QR", "alias": "Saln1"},
             {"status": "4", "deviceType": "QR", "alias": "Saln1"},
         ]
-        assert _dedupe_aliases(raw) == ["Saln1"]
         grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Saln1"]
         assert grouped == [
             {
                 "alias": "Saln1",
@@ -11759,7 +11758,6 @@ class TestExceptionGroupingAndFormatting:
 
     def test_mixed_open_and_low_battery_preserves_distinct_devices(self):
         from custom_components.securitas.alarm_control_panel._base import (
-            _dedupe_aliases,
             _group_arm_exceptions,
             _has_non_open_exceptions,
         )
@@ -11769,8 +11767,8 @@ class TestExceptionGroupingAndFormatting:
             {"status": "4", "deviceType": "QR", "alias": "Saln1"},
             {"status": "0", "deviceType": "MG", "alias": "Puerta"},
         ]
-        assert _dedupe_aliases(raw) == ["Saln1", "Puerta"]
         grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Saln1", "Puerta"]
         assert grouped == [
             {
                 "alias": "Saln1",
@@ -11784,6 +11782,101 @@ class TestExceptionGroupingAndFormatting:
             },
         ]
         assert _has_non_open_exceptions(grouped)
+
+    def test_handles_numeric_whitespace_statuses_and_non_string_alias(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"status": 0, "deviceType": "MG", "alias": "Puerta"},
+            {"status": 2, "deviceType": "QR", "alias": "Saln1"},
+            {"status": " 4 ", "deviceType": "QR", "alias": "Saln1"},
+            {"status": 2, "deviceType": "MG", "alias": 123},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert grouped == [
+            {"alias": "Puerta", "device_type": "MG", "statuses": ["open"]},
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low", "supervision"],
+            },
+            {"alias": "123", "device_type": "MG", "statuses": ["battery_low"]},
+        ]
+
+    def test_keeps_same_alias_different_device_types_separate(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"alias": "Window", "deviceType": "MG", "status": "0"},
+            {"alias": "Window", "deviceType": "QR", "status": "2"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Window", "Window"]
+        assert grouped == [
+            {"alias": "Window", "device_type": "MG", "statuses": ["open"]},
+            {"alias": "Window", "device_type": "QR", "statuses": ["battery_low"]},
+        ]
+
+    def test_keeps_identical_entries_separate(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"alias": "Window", "deviceType": "MG", "status": "0"},
+            {"alias": "Window", "deviceType": "MG", "status": "0"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Window", "Window"]
+        assert grouped == [
+            {"alias": "Window", "device_type": "MG", "statuses": ["open"]},
+            {"alias": "Window", "device_type": "MG", "statuses": ["open"]},
+        ]
+
+    def test_keeps_identical_statusless_entries_separate(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"alias": "Window", "deviceType": "MG"},
+            {"alias": "Window", "deviceType": "MG"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Window", "Window"]
+        assert grouped == [
+            {"alias": "Window", "device_type": "MG", "statuses": []},
+            {"alias": "Window", "device_type": "MG", "statuses": []},
+        ]
+
+    def test_merges_only_distinct_statuses_for_repeated_device(self):
+        from custom_components.securitas.alarm_control_panel._base import (
+            _group_arm_exceptions,
+        )
+
+        raw = [
+            {"alias": "Saln1", "deviceType": "QR", "status": "2"},
+            {"alias": "Saln1", "deviceType": "QR", "status": "4"},
+            {"alias": "Saln1", "deviceType": "QR", "status": "2"},
+        ]
+        grouped = _group_arm_exceptions(raw)
+        assert [entry["alias"] for entry in grouped] == ["Saln1", "Saln1"]
+        assert grouped == [
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low", "supervision"],
+            },
+            {
+                "alias": "Saln1",
+                "device_type": "QR",
+                "statuses": ["battery_low"],
+            },
+        ]
 
 
 @pytest.mark.asyncio
@@ -11816,6 +11909,49 @@ class TestNonOpenExceptionAttributesAndNotifications:
         ]
         alarm._wipe_force_arm_state()
         assert "arm_exception_details" not in alarm._attr_extra_state_attributes
+
+    async def test_set_force_context_keeps_lists_in_step_and_accepts_numeric_status(
+        self,
+    ):
+        alarm = make_alarm()
+        exc = ArmingExceptionError(
+            "ref-2",
+            "suid-2",
+            [
+                {"alias": "Window", "deviceType": "MG", "status": "0"},
+                {"alias": "Window", "deviceType": "QR", "status": 2},
+            ],
+            allow_forcing=True,
+        )
+        alarm._set_force_context(exc, "total")
+        assert alarm._attr_extra_state_attributes["arm_exceptions"] == [
+            "Window",
+            "Window",
+        ]
+        assert alarm._attr_extra_state_attributes["arm_exception_details"] == [
+            {"alias": "Window", "device_type": "MG", "statuses": ["open"]},
+            {"alias": "Window", "device_type": "QR", "statuses": ["battery_low"]},
+        ]
+
+        alarm.hass.bus.async_fire.reset_mock()
+        alarm._fire_arming_exception_event(exc, "total")
+        exc_event_calls = [
+            c
+            for c in alarm.hass.bus.async_fire.call_args_list
+            if c.args[0] == "verisure_owa_arming_exception"
+        ]
+        assert exc_event_calls
+        assert exc_event_calls[0].args[1]["zones"] == ["Window", "Window"]
+
+        alarm.hass.bus.async_fire.reset_mock()
+        alarm._fire_force_arm_expired_event()
+        exp_event_calls = [
+            c
+            for c in alarm.hass.bus.async_fire.call_args_list
+            if c.args[0] == "verisure_owa_force_arm_expired"
+        ]
+        assert exp_event_calls
+        assert exp_event_calls[0].args[1]["zones"] == ["Window", "Window"]
 
     async def test_force_armed_non_open_uses_exception_copy_and_labels(self):
         alarm = make_alarm()
