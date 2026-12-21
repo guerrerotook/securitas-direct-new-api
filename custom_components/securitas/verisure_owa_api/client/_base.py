@@ -36,6 +36,7 @@ from ..exceptions import (
 )
 from ..http_transport import HttpTransport
 from ..models import Installation, OtpPhone
+from ..read_only import check_read_only
 
 if TYPE_CHECKING:
     from custom_components.securitas.log_filter import SensitiveDataFilter
@@ -180,6 +181,10 @@ class _ClientBase:
     ) -> None:
         # Transport
         self._transport = transport
+        # Installations in read-only mode (see set_read_only). One client
+        # serves every installation of the account, so it is kept per
+        # installation rather than as one flag.
+        self._read_only_installations: set[str] = set()
 
         # Credentials & locale
         self.username = username
@@ -1011,6 +1016,23 @@ class _ClientBase:
         """
         return await self._send(content, operation, installation=installation)
 
+    @property
+    def read_only_installations(self) -> frozenset[str]:
+        """The installation numbers currently in read-only mode."""
+        return frozenset(self._read_only_installations)
+
+    def set_read_only(self, installation_number: str, enabled: bool) -> None:
+        """Turn read-only mode on or off for one installation.
+
+        While on, ``_send`` refuses every operation for that installation that
+        is not in ``READ_ONLY_ALLOWED_OPERATIONS``, and also every such
+        operation that names no installation: it could be for this one.
+        """
+        if enabled:
+            self._read_only_installations.add(installation_number)
+        else:
+            self._read_only_installations.discard(installation_number)
+
     async def _send(
         self,
         content: dict[str, Any],
@@ -1026,6 +1048,10 @@ class _ClientBase:
         a one-time code on the first send; the password login is kept with
         them so no credential-bearing request is ever repeated by the transport.
         """
+        if self._read_only_installations and (
+            installation is None or installation.number in self._read_only_installations
+        ):
+            check_read_only(operation, content)
         headers = self._build_headers(operation, installation=installation)
         try:
             response = await self._transport.execute(

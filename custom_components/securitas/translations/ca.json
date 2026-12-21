@@ -101,7 +101,8 @@
                         "data": {
                             "code": "Codi PIN (deixeu-lo buit per no usar cap PIN)",
                             "code_arm_required": "Requerir també el codi PIN (si n'hi ha) per armar l'alarma",
-                            "lock_code_required": "Requerir també el codi PIN (si n'hi ha) per a les operacions del pany"
+                            "lock_code_required": "Requerir també el codi PIN (si n'hi ha) per a les operacions del pany",
+                            "read_only": "Mode només lectura: mostrar l'estat de l'alarma, sense armar, desarmar, obrir o tancar panys ni fer fotos"
                         }
                     },
                     "notifications": {
@@ -174,7 +175,8 @@
                         "data": {
                             "code": "Codi PIN (deixeu-lo buit per no usar cap PIN)",
                             "code_arm_required": "Requerir també el codi PIN (si n'hi ha) per armar l'alarma",
-                            "lock_code_required": "Requerir també el codi PIN (si n'hi ha) per a les operacions del pany"
+                            "lock_code_required": "Requerir també el codi PIN (si n'hi ha) per a les operacions del pany",
+                            "read_only": "Mode només lectura: mostrar l'estat de l'alarma, sense armar, desarmar, obrir o tancar panys ni fer fotos"
                         }
                     },
                     "notifications": {
@@ -280,6 +282,9 @@
     "exceptions": {
         "invalid_pin_code": {
             "message": "Codi PIN no vàlid per a {entity_id}"
+        },
+        "read_only_mode": {
+            "message": "{entity_id} està en mode només lectura: armar, desarmar, els panys i les fotos estan desactivats a les opcions de la integració"
         },
         "unsupported_alarm_mode": {
             "message": "Aquest mode d'alarma no és compatible amb el teu panell (rebutjat: {tried}). Revisa les assignacions d'estat a les opcions de la integració (Configuració → Dispositius i serveis → Verisure → Configurar)."

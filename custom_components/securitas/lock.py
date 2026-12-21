@@ -24,10 +24,11 @@ from .const import (
     CONF_LOCK_AUTOMATIONS,
     CONF_LOCK_CODE_REQUIRED,
     CONF_OPERATION_POLL_TIMEOUT,
+    CONF_READ_ONLY,
     DEFAULT_OPERATION_POLL_TIMEOUT,
 )
 from .coordinators import LockCoordinator
-from .entity import VerisureEntity, lock_device_info
+from .entity import VerisureEntity, lock_device_info, read_only_error
 from .pin_crypto import verify_pin
 from .verisure_owa_api import (
     Installation,
@@ -192,6 +193,8 @@ class VerisureLock(  # type: ignore[override]
         # doubles as the "gate is on" flag. Only the PIN's hash is stored, so
         # digit-ness comes from CONF_CODE_IS_NUMERIC (see pin_crypto).
         # ``config`` is this entry's: the shared hub's is another entry's (#643).
+        # Read-only mode: lock, unlock and open are all refused.
+        self._read_only: bool = bool(config.get(CONF_READ_ONLY, False))
         self._code_hash: str | None = config.get(CONF_CODE_HASH)
         if self._code_hash and config.get(CONF_LOCK_CODE_REQUIRED, False):
             is_numeric = config.get(CONF_CODE_IS_NUMERIC, False)
@@ -289,7 +292,8 @@ class VerisureLock(  # type: ignore[override]
         if prev is None:
             # First update — establish baseline only.
             return
-        if not self._lock_on_arm_circuits:
+        # Read-only mode: auto-lock would be refused, so it never fires.
+        if not self._lock_on_arm_circuits or self._read_only:
             return
         # Circuits that just transitioned disarmed→armed.
         newly_armed = new_armed - prev
@@ -662,6 +666,8 @@ class VerisureLock(  # type: ignore[override]
         raise HomeAssistantError(message)
 
     async def async_lock(self, **kwargs: Any) -> None:
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         self._check_code(kwargs.get(ATTR_CODE))
         error = await self._change_lock_mode(
             lock_state=True,
@@ -740,10 +746,14 @@ class VerisureLock(  # type: ignore[override]
         )
 
     async def async_unlock(self, **kwargs: Any) -> None:
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         self._check_code(kwargs.get(ATTR_CODE))
         await self._perform_user_unlock("Unlock")
 
     async def async_open(self, **kwargs: Any) -> None:
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         self._check_code(kwargs.get(ATTR_CODE))
         await self._perform_user_unlock("Open")
 
@@ -752,7 +762,8 @@ class VerisureLock(  # type: ignore[override]
         """Return the list of supported features."""
         cfg = self._lock_config
         if (
-            cfg
+            not self._read_only
+            and cfg
             and cfg.features
             and cfg.features.hold_back_latch_time
             and cfg.features.hold_back_latch_time > 0

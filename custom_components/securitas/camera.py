@@ -15,7 +15,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import DOMAIN, SIGNAL_CAMERA_STATE, VerisureHub
 from .coordinators import CameraCoordinator, CameraData
-from .entity import camera_device_info
+from .entity import camera_device_info, read_only_error
 from .events import inject_ha_event
 from .verisure_owa_api import Installation
 from .verisure_owa_api.exceptions import VerisureOwaError
@@ -83,9 +83,15 @@ class VerisureCamera(CoordinatorEntity[CameraCoordinator], Camera):
         hub: VerisureHub,
         installation: Installation,
         camera_device: CameraDevice,
+        *,
+        read_only: bool = False,
     ) -> None:
-        """Initialize the camera entity."""
+        """Initialize the camera entity.
+
+        ``read_only`` refuses new captures; stored images are still shown.
+        """
         super().__init__(coordinator)
+        self._read_only = read_only
         Camera.__init__(self)
         self._client = hub
         self._installation = installation
@@ -171,6 +177,8 @@ class VerisureCamera(CoordinatorEntity[CameraCoordinator], Camera):
         deprecated VerisureCaptureButton.  Errors from the hub layer are
         swallowed (already logged there) — we just skip the event injection.
         """
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         try:
             _, thumbnail = await self._client.capture_image(
                 self._installation, self._camera_device

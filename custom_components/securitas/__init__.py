@@ -116,6 +116,7 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     CONF_MAP_VACATION,
     CONF_NOTIFY_GROUP,
     CONF_OPERATION_POLL_TIMEOUT,
+    CONF_READ_ONLY,
     CONF_REFRESH_TOKEN,
     CONF_UNSUPPORTED_COMMANDS,
     COUNTRY_CODES,
@@ -128,6 +129,7 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     DEFAULT_FORCE_ARM_NOTIFICATIONS,
     DEFAULT_LOCK_CODE_REQUIRED,
     DEFAULT_OPERATION_POLL_TIMEOUT,
+    DEFAULT_READ_ONLY,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MORE_INFO_BASE_URL,
@@ -622,6 +624,7 @@ def _build_config_dict(entry: ConfigEntry) -> tuple[dict[str, Any], bool]:
     config[CONF_ENABLE_ACTIVITY_POLLING] = _opt(
         CONF_ENABLE_ACTIVITY_POLLING, DEFAULT_ENABLE_ACTIVITY_POLLING
     )
+    config[CONF_READ_ONLY] = bool(_opt(CONF_READ_ONLY, DEFAULT_READ_ONLY))
     config = add_device_information(config)
 
     # Read mapping config (options override data)
@@ -1841,6 +1844,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # (Each config entry is scoped to one installation via CONF_INSTALLATION.)
         if devices:
             first_installation = devices[0].installation
+            # Set on every setup, so a reused shared hub and an options change
+            # (which reloads the entry) both pick up the current choice.
+            client.client.set_read_only(
+                first_installation.number, config[CONF_READ_ONLY]
+            )
             alarm_coord = AlarmCoordinator(
                 hass,
                 client.client,

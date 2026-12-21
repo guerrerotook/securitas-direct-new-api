@@ -91,6 +91,7 @@ from custom_components.securitas.camera import VerisureCamera, VerisureCameraFul
 from custom_components.securitas.const import (
     API_CACHE_TTL,
     CONF_KEEP_PASSWORD,
+    CONF_READ_ONLY,
     SIGNAL_CAMERA_STATE,
 )
 from custom_components.securitas.coordinators import CameraCoordinator, CameraData
@@ -504,6 +505,33 @@ class TestAsyncSetupEntry:
         assert entry.entry_id in hass.data[DOMAIN]
         assert "hub" in hass.data[DOMAIN][entry.entry_id]
         assert "devices" in hass.data[DOMAIN][entry.entry_id]
+
+    @pytest.mark.parametrize("read_only", [True, False])
+    async def test_setup_applies_read_only_to_the_installation(
+        self, hass, mock_hub, read_only
+    ):
+        """The shared client learns this entry's installation read-only state."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=make_config_entry_data(),
+            options={CONF_READ_ONLY: read_only},
+        )
+        entry.add_to_hass(hass)
+
+        with (
+            _patch_hub(mock_hub),
+            patch("custom_components.securitas.async_get_clientsession"),
+            patch.object(
+                hass.config_entries,
+                "async_forward_entry_setups",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await async_setup_entry(hass, entry)
+
+        mock_hub.client.set_read_only.assert_called_once_with(
+            make_installation().number, read_only
+        )
 
     async def test_setup_registers_each_accounts_kept_password(self, hass, mock_hub):
         """Two accounts' kept passwords stay redacted side by side."""
@@ -1203,6 +1231,20 @@ class TestBuildConfigDict:
         entry = MockConfigEntry(domain=DOMAIN, data=make_config_entry_data())
         config, _ = _build_config_dict(entry)
         assert config[CONF_KEEP_PASSWORD] is False
+
+    def test_read_only_comes_from_options(self):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=make_config_entry_data(),
+            options={CONF_READ_ONLY: True},
+        )
+        config, _ = _build_config_dict(entry)
+        assert config[CONF_READ_ONLY] is True
+
+    def test_read_only_defaults_to_false(self):
+        entry = MockConfigEntry(domain=DOMAIN, data=make_config_entry_data())
+        config, _ = _build_config_dict(entry)
+        assert config[CONF_READ_ONLY] is False
 
     def test_need_sign_in_when_device_id_missing(self):
         """Should set need_sign_in=True when CONF_DEVICE_ID is missing."""

@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     CONF_OPERATION_POLL_TIMEOUT,
+    CONF_READ_ONLY,
     DEFAULT_OPERATION_POLL_TIMEOUT,
     DOMAIN,
 )
@@ -90,18 +91,23 @@ async def _discover_cameras(
             camera_add is not None,
             button_add is not None,
         )
+        read_only = bool(entry_data.get("config", {}).get(CONF_READ_ONLY, False))
         thumbnail_entities = [
-            VerisureCamera(camera_coord, hub, installation, cam) for cam in cameras
+            VerisureCamera(camera_coord, hub, installation, cam, read_only=read_only)
+            for cam in cameras
         ]
         if camera_add:
             camera_add(
                 thumbnail_entities
                 + [
-                    VerisureCameraFull(camera_coord, hub, installation, cam)
+                    VerisureCameraFull(
+                        camera_coord, hub, installation, cam, read_only=read_only
+                    )
                     for cam in cameras
                 ]
             )
-        if button_add:
+        # The capture button only takes a new picture: no use in read-only mode.
+        if button_add and not read_only:
             button_add(
                 [
                     VerisureCaptureButton(

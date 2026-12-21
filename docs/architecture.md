@@ -36,11 +36,13 @@ The integration has three layers:
 │  client/  (VerisureOwaClient — per-domain mixins on a base)          │
 │  http_transport.py  (HttpTransport — raw HTTP with retries)          │
 │  graphql_queries.py  command_resolver.py  domains.py  capabilities.py│
-│  models/  responses/  const.py  exceptions.py                        │
+│  models/  responses/  const.py  exceptions.py  read_only.py          │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 Every API call goes through `HttpTransport.execute()` (in `http_transport.py`), which sends POST requests over HTTP to Verisure's cloud. `VerisureOwaClient` (in `client/`) composes an `HttpTransport` instance and adds authentication lifecycle, typed GraphQL execution via Pydantic response envelopes, and all business-level operations (login, arm/disarm, status checks, etc.). Operations are grouped into per-domain mixins (`_auth`, `_alarm`, `_lock`, `_camera`, `_sentinel`, `_installation`, `_activity`) that the public `VerisureOwaClient` class composes. The integration hub (`VerisureHub` in `hub.py`) wraps the API client and is shared by all entity platforms. Five `DataUpdateCoordinator` subclasses (in `coordinators.py`) handle periodic polling for alarm status, sentinel sensors, locks, cameras, and, when enabled, the activity timeline. Every entity except the buttons (which inherit only `VerisureEntity`) uses the `CoordinatorEntity` pattern. The alarm, sensor, binary sensor, event and refresh-button platforms create their entities at setup for the installations found then; the camera and lock platforms only store their `async_add_entities` callback, and `discovery.py` adds the camera, capture-button and lock entities from a background task once it has found the devices.
+
+**Read-only mode.** One client serves every installation of an account, so read-only mode is kept per installation: each entry calls `set_read_only()` on the shared client at setup, and so again on every reload, which an options change triggers. For a read-only installation, `_send()` in `client/_base.py`, the single point every operation passes through, refuses any operation outside `READ_ONLY_ALLOWED_OPERATIONS` (in `read_only.py`) before it reaches the transport, and also any such operation that names no installation, since it could be for that one. It is an allowlist, so an operation added later is refused until someone classifies it: `tests/test_client_read_only.py` fails if the client can send an operation that is in neither the allowed nor the blocked set. The entities mirror it so users see why: the alarm panels advertise no arm features; arm, disarm, force-arm, lock actions and captures raise a `read_only_mode` `ServiceValidationError`; and discovery creates no capture buttons.
 
 ## API client layer
 
@@ -1149,6 +1151,7 @@ tests/
 ├── test_client_camera.py           VerisureOwaClient camera operations: capture, thumbnail, full image
 ├── test_client_lock.py             VerisureOwaClient lock operations: get_modes, change_mode, config
 ├── test_client_misc.py             VerisureOwaClient sentinel, air quality, installations and services
+├── test_client_read_only.py        Read-only mode in the client: refused operations, per-installation state, every operation classified
 ├── test_client_unreachable.py      VerisureOwaClient tracking how long no request has worked, and its alert
 ├── test_command_resolver.py        CommandResolver state transitions, fallback chains
 ├── test_config_flow.py             Config flow (setup + 2FA + reauth/Reconfigure) and options flow
@@ -1177,6 +1180,7 @@ tests/
 ├── test_models.py                  Pydantic domain models: null coercion, field mapping, enums
 ├── test_orphan_directory_repair.py Repairs issue for a leftover custom_components/verisure_owa/ folder
 ├── test_pin_crypto.py              PIN hashing and verification
+├── test_read_only_entities.py      Read-only mode in the entities: no arm features, refused alarm, lock and capture actions
 ├── test_refresh_crash_behaviour.py Client handling of the xSRefreshLogin crash (#557)
 ├── test_refresh_diagnostics.py     Logging that tells apart the causes of the #557 crash
 ├── test_responses.py               Pydantic response envelopes: validation, null safety
@@ -1349,6 +1353,7 @@ Paths are relative to `custom_components/securitas/`.
 | `verisure_owa_api/pydantic_utils.py` | Shared Pydantic helpers |
 | `verisure_owa_api/const.py` | `VerisureOwaState`, command/protocol mappings, defaults |
 | `verisure_owa_api/domains.py` | Country-to-URL routing |
+| `verisure_owa_api/read_only.py` | Read-only mode: `READ_ONLY_ALLOWED_OPERATIONS`, the operations a read-only installation may send, and `check_read_only()` |
 | `verisure_owa_api/exceptions.py` | Exception hierarchy with `http_status`, `log_detail()`, and `ArmingExceptionError` |
 | `verisure_owa_api/examples/basic_operations.py` | Standalone example of using the API client |
 | `www/verisure-owa-alarm-card.js` | Custom Lovelace alarm card and its editor. **Deprecated since v5.8.0**, together with the badge and Mushroom chip in `www/verisure-owa-alarm-chip.js`: the card shows a notice the user can close, and each of the three reports itself once per element instance over the `verisure_owa/deprecated_element` websocket command, which logs one warning per element and dashboard until Home Assistant restarts. |

@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -63,6 +64,15 @@ def _installation_link(
             except ValueError:
                 pass
     return {"via_device": parent}
+
+
+def read_only_error(entity_id: str | None) -> ServiceValidationError:
+    """The error an entity raises for an action refused in read-only mode."""
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="read_only_mode",
+        translation_placeholders={"entity_id": entity_id or ""},
+    )
 
 
 def securitas_device_info(installation: Installation) -> DeviceInfo:

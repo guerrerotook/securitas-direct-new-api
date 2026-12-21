@@ -127,6 +127,7 @@ After setup, change settings via **Settings → Integrations → Verisure OWA �
 | **PIN code for disarming** | PIN code | _(empty)_ | Optional local PIN for the HA alarm panel. This PIN is **not** sent to Verisure — it only protects the panel in Home Assistant. Numeric or alphanumeric. Only a hash of it is stored, so the field shows `●●●●●●●●` once a PIN is set rather than the PIN itself — see [How the PIN is stored](#how-the-pin-is-stored). |
 | | Require PIN to arm | No | When enabled, the PIN is also required to arm (not just disarm). No effect if no PIN is set. |
 | | Require PIN for lock operations | No | When enabled, the same local PIN must be supplied on every lock, unlock, or open call for any smart lock on this installation — **including from your own automations and scripts, which will fail until they pass a `code`**. No effect if no PIN is set. The integration's own [auto-lock-on-arm and auto-disarm-on-unlock](#lock-automations) automations are unaffected. See [Requiring a PIN for lock operations](#requiring-a-pin-for-lock-operations). |
+| | Read-only mode | No | Follow the alarm without being able to act on it: the integration never arms, disarms, locks, unlocks or takes pictures for this installation. See [Read-only mode](#read-only-mode). |
 | **Force-arm notifications** | Notify service | _(none)_ | A `notify` service to call when arming is blocked. Pick a mobile app notify service to receive an actionable notification with **Force Arm** and **Cancel** buttons. |
 | | Built-in force-arm notifications | Yes | When enabled (default), the integration creates persistent and mobile notifications when arming is blocked. Disable to handle the `verisure_owa_arming_exception` event from your own automations. See [Force Arming (advanced)](#force-arming-advanced). |
 | | Offer an auto-force-arm tick box in the alarm controls | No | Off by default. When enabled, the alarm's More Info dialog and a [Tile card](#tile-card) with **Alarm modes** and the **Verisure OWA Open Sensors** feature (and the deprecated alarm card) show a **"force-arm past open sensors"** tick box; with it ticked, an arm you start from the buttons next to it auto-forces past open doors/windows instead of waiting for you to confirm. The tick is remembered per device in the browser. Leave off where your panel doesn't support force-arming (Spain has been observed). See [Auto-force-arm tick box](#auto-force-arm-tick-box). |
@@ -160,6 +161,21 @@ Upgrading from an earlier version migrates any existing plain-text PIN to a hash
 If you've set a PIN but Home Assistant's own alarm card, Tile, badge, Mushroom chip or More Info dialog arms or disarms without ever prompting for it, check the **Default code** field on the alarm entity (**Settings → Devices & services → Entities → _your alarm_ → ⚙️**) and leave it **empty**. If it's filled in, Home Assistant substitutes it on every arm/disarm call and never prompts you — so if it matches your PIN the prompt silently disappears, and if it doesn't match, every arm/disarm fails with an _invalid PIN_ error and no way to enter the right one. Clearing the field is the way back. (The [custom alarm card](#custom-alarm-card) is unaffected: it runs its own PIN keypad and ignores this setting.)
 
 This is the same Home Assistant setting that trips up smart locks — see [the equivalent lock note](#requiring-a-pin-for-lock-operations). Note also that arming only prompts when you've turned on **Require PIN to arm**; disarming prompts whenever a PIN is set.
+
+### Read-only mode
+
+Tick **Read-only mode** if you only want Home Assistant to *follow* the alarm, for example to turn other things on or off when someone arms or disarms at the keypad or in the Verisure app, and never to act on it.
+
+With it on, for that installation:
+
+- The alarm panels show no arm buttons, and arming, disarming or force-arming from anywhere in Home Assistant (dashboards, automations, scripts, voice assistants) fails with a *read-only mode* error.
+- Smart locks still show whether they are locked, but lock, unlock and open fail the same way, and the integration's own [auto-lock on arm](#lock-automations) does not run.
+- Cameras still show the latest pictures, but **Capture image** fails, and the deprecated **Capture** button is not created.
+- The alarm state, the activity log, the activity `event` entity and the `verisure_owa_activity` events work as usual, so automations triggered by arming and disarming keep working.
+
+The integration enforces this where it talks to Verisure, not only in the entities: for a read-only installation it sends Verisure only requests that read, so nothing in Home Assistant can arm or disarm it, whatever asks.
+
+Read-only mode limits Home Assistant, not your Verisure account. The integration still keeps a sign-in to your account, which could arm or disarm outside Home Assistant, so keep your Home Assistant backups private as before. Anyone who can change the integration's options can also turn read-only mode off.
 
 ## Alarm State Mappings
 
