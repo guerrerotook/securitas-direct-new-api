@@ -24,6 +24,8 @@ HA_PACKAGE = "homeassistant"
 NEW_HARNESS = "pytest-homeassistant"
 OLD_HARNESS = "pytest-homeassistant-custom-component"
 CORE_REPOSITORY = "https://github.com/home-assistant/core.git"
+CORE_FILES = "https://raw.githubusercontent.com/home-assistant/core"
+CONSTRAINTS_FILE = "homeassistant/package_constraints.txt"
 
 FIRST_YEAR = 2026
 NEW_HARNESS_SINCE = (2026, 11)
@@ -135,12 +137,15 @@ def install_release(channel: str) -> str:
     )
     if behind:
         print(f"::warning::{NEW_HARNESS} lags Home Assistant: using {target}")
-    pip_install(f"{HA_PACKAGE}=={target}")
+    # Without HA's own constraints pip takes the newest indirect dependencies, which
+    # no HA user runs and which can break the harness.
+    pip_install(
+        f"{HA_PACKAGE}=={target}",
+        "-c",
+        f"{CORE_FILES}/{target}/{CONSTRAINTS_FILE}",
+    )
     if uses_new_harness(target):
-        # The harness patches habluetooth internals, but installing Home Assistant
-        # with pip does not cap habluetooth. In harness releases up to at least
-        # 2026.12.3, only this extra pins the version the harness was built for.
-        pip_install(f"{NEW_HARNESS}[bluetooth]=={target}")
+        pip_install(f"{NEW_HARNESS}=={target}")
     else:
         pip_install(OLD_HARNESS)
     return target
