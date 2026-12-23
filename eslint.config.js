@@ -4,7 +4,16 @@ import vitest from "@vitest/eslint-plugin";
 
 export default [
   {
-    ignores: ["node_modules/**", "coverage/**", ".vitest-cache/**", ".venv*/**", "venv/**"],
+    ignores: [
+      "node_modules/**",
+      "coverage/**",
+      ".vitest-cache/**",
+      ".venv*/**",
+      "venv/**",
+      "docs/handoffs/**",
+      "docs/plans/**",
+      "docs/superpowers/**",
+    ],
   },
   js.configs.recommended,
   {
