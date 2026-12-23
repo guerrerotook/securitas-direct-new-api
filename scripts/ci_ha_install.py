@@ -137,7 +137,10 @@ def install_release(channel: str) -> str:
         print(f"::warning::{NEW_HARNESS} lags Home Assistant: using {target}")
     pip_install(f"{HA_PACKAGE}=={target}")
     if uses_new_harness(target):
-        pip_install(f"{NEW_HARNESS}=={target}")
+        # The harness patches habluetooth internals, but installing Home Assistant
+        # with pip does not cap habluetooth. In harness releases up to at least
+        # 2026.12.3, only this extra pins the version the harness was built for.
+        pip_install(f"{NEW_HARNESS}[bluetooth]=={target}")
     else:
         pip_install(OLD_HARNESS)
     return target

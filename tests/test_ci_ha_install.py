@@ -214,7 +214,7 @@ def test_main_stable_installs_the_matching_new_harness(monkeypatch):
     assert ci_ha_install.main(["stable"]) == 0
     assert system.pip_arguments == [
         ["homeassistant==2026.11.0"],
-        ["pytest-homeassistant==2026.11.0"],
+        ["pytest-homeassistant[bluetooth]==2026.11.0"],
     ]
 
 
@@ -228,7 +228,7 @@ def test_main_beta_pins_exactly_without_allowing_other_prereleases(monkeypatch):
     assert ci_ha_install.main(["beta"]) == 0
     assert system.pip_arguments == [
         ["homeassistant==2026.11.0b4"],
-        ["pytest-homeassistant==2026.11.0b4"],
+        ["pytest-homeassistant[bluetooth]==2026.11.0b4"],
     ]
     assert not any("--pre" in arguments for arguments in system.pip_arguments)
 
