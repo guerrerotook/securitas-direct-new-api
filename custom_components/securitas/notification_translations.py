@@ -133,6 +133,26 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Force-armed, bypassing sensor exception(s): {sensor_list}."
             ),
         },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Force-arm not confirmed",
+            "message": (
+                "The forced arm command was sent bypassing these open sensor(s), "
+                "but the panel hasn't confirmed it yet:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Force-arm not confirmed, bypassing open sensor(s): {sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Force-arm not confirmed",
+            "message": (
+                "The forced arm command was sent bypassing these sensor exception(s), "
+                "but the panel hasn't confirmed it yet:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Force-arm not confirmed, bypassing sensor exception(s): {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Verisure OWA upgrade complete",
             "message": (
@@ -266,6 +286,27 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "La alarma se armó, ignorando estos avisos en sensores:\n{sensor_list}"
             ),
             "mobile_message": ("Armada a la fuerza, ignorando avisos: {sensor_list}."),
+        },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Armado a la fuerza sin confirmar",
+            "message": (
+                "Se envió el armado a la fuerza ignorando estos sensor(es) abierto(s), "
+                "pero el panel aún no lo ha confirmado:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armado a la fuerza sin confirmar, ignorando sensor(es) abierto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Armado a la fuerza sin confirmar",
+            "message": (
+                "Se envió el armado a la fuerza ignorando estos avisos en sensores, "
+                "pero el panel aún no lo ha confirmado:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armado a la fuerza sin confirmar, ignorando avisos: {sensor_list}."
+            ),
         },
         "migration_complete": {
             "title": "Actualización a Verisure OWA completa",
@@ -407,6 +448,30 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Armée de force, en ignorant les exceptions : {sensor_list}."
             ),
         },
+        "force_arm_unconfirmed": {
+            "title": "Verisure : Armement forcé non confirmé",
+            "message": (
+                "La commande d'armement forcé a été envoyée en ignorant ces "
+                "capteur(s) ouvert(s), mais la centrale ne l'a pas encore "
+                "confirmée :\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armement forcé non confirmé, en ignorant les capteur(s) ouvert(s) : "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure : Armement forcé non confirmé",
+            "message": (
+                "La commande d'armement forcé a été envoyée en ignorant ces "
+                "exceptions de capteur, mais la centrale ne l'a pas encore "
+                "confirmée :\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armement forcé non confirmé, en ignorant les exceptions : "
+                "{sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Mise à niveau vers Verisure OWA terminée",
             "message": (
@@ -545,6 +610,29 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Attivato forzatamente, escludendo avvisi: {sensor_list}."
             ),
         },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Attivazione forzata non confermata",
+            "message": (
+                "Il comando di attivazione forzata è stato inviato escludendo "
+                "questi sensore(i) aperto(i), ma la centrale non lo ha ancora "
+                "confermato:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Attivazione forzata non confermata, escludendo sensore(i) "
+                "aperto(i): {sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Attivazione forzata non confermata",
+            "message": (
+                "Il comando di attivazione forzata è stato inviato escludendo "
+                "questi avvisi sensore, ma la centrale non lo ha ancora "
+                "confermato:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Attivazione forzata non confermata, escludendo avvisi: {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Aggiornamento a Verisure OWA completato",
             "message": (
@@ -678,6 +766,29 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "{sensor_list}"
             ),
             "mobile_message": ("Armado à força, ignorando exceções: {sensor_list}."),
+        },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Armar à força não confirmado",
+            "message": (
+                "O comando para armar à força foi enviado ignorando estes "
+                "sensor(es) aberto(s), mas o painel ainda não confirmou:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armar à força não confirmado, ignorando sensor(es) aberto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Armar à força não confirmado",
+            "message": (
+                "O comando para armar à força foi enviado ignorando estas "
+                "exceções de sensor, mas o painel ainda não confirmou:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armar à força não confirmado, ignorando exceções: {sensor_list}."
+            ),
         },
         "migration_complete": {
             "title": "Atualização para Verisure OWA concluída",
@@ -816,6 +927,29 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Armado à força, desconsiderando exceções: {sensor_list}."
             ),
         },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Armar à força não confirmado",
+            "message": (
+                "O comando para armar à força foi enviado desconsiderando os "
+                "sensor(es) aberto(s), mas o painel ainda não confirmou:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armar à força não confirmado, desconsiderando sensor(es) aberto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Armar à força não confirmado",
+            "message": (
+                "O comando para armar à força foi enviado desconsiderando estas "
+                "exceções de sensor, mas o painel ainda não confirmou:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armar à força não confirmado, desconsiderando exceções: {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Atualização para Verisure OWA concluída",
             "message": (
@@ -947,6 +1081,26 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "{sensor_list}"
             ),
             "mobile_message": ("Armada a la força, ignorant avisos: {sensor_list}."),
+        },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Armat forçat no confirmat",
+            "message": (
+                "S'ha enviat l'armat forçat ignorant aquests sensor(s) obert(s), "
+                "però el panell encara no l'ha confirmat:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armat forçat no confirmat, ignorant sensor(s) obert(s): {sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Armat forçat no confirmat",
+            "message": (
+                "S'ha enviat l'armat forçat ignorant aquests avisos en sensors, "
+                "però el panell encara no l'ha confirmat:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armat forçat no confirmat, ignorant avisos: {sensor_list}."
+            ),
         },
         "migration_complete": {
             "title": "Actualització a Verisure OWA completa",

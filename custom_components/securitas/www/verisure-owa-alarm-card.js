@@ -480,11 +480,12 @@ class VerisureOwaAlarmCard extends HTMLElement {
   }
 
   _callAlarmService(service, data) {
+    // Home Assistant's callService already shows its own error toast before
+    // rejecting (notifyOnError defaults to true); swallow the rejection here
+    // to avoid unhandled rejections and a duplicate generic notification.
     Promise.resolve(
       this._hass.callService("alarm_control_panel", service, data),
-    ).catch((error) => {
-      notifyActionFailure(this._hass, this, error);
-    });
+    ).catch(() => {});
   }
 
   _submitPin(entity) {

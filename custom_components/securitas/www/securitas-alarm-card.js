@@ -26,5 +26,5 @@
 // /securitas_panel/securitas-alarm-card.js entry from Settings →
 // Dashboards → Resources; the canonical /verisure-owa-panel/...js
 // resources are auto-registered by the integration.
-import "./verisure-owa-alarm-card.js?v=cd272a44-5.13.0";
+import "./verisure-owa-alarm-card.js?v=46674ee9-5.13.0";
 import "./verisure-owa-alarm-chip.js?v=bcfd4407-5.13.0";

@@ -578,7 +578,10 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         return True
 
     async def _wait_until_idle(
-        self, *, duplicate_of: OperationKind | None = None
+        self,
+        *,
+        duplicate_of: OperationKind | None = None,
+        disarm: bool = False,
     ) -> bool:
         """Wait until the installation runs no operation.
 
@@ -594,7 +597,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 while operation.running:
                     if duplicate_of is not None and self._repeats_running(duplicate_of):
                         return False
-                    await operation.wait_idle()
+                    await operation.wait_idle(disarm=disarm)
         except TimeoutError as err:
             _LOGGER.warning(
                 "%s gave up waiting %.0f s for a running %s to finish",
@@ -997,6 +1000,12 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 if err.http_status == 409:
                     raise  # Server busy — don't try alternatives
                 if err.http_status in (400, 404):
+                    if force_params:
+                        # Rejecting a forced command must not blacklist the plain
+                        # command in unsupported_commands; surface as
+                        # VerisureOwaError so set_arm_state keeps the original
+                        # exception details.
+                        raise
                     # The Verisure OWA API uses two HTTP statuses for
                     # "this command is not in the panel's enum":
                     #   - 400 BAD_USER_INPUT — surfaced when the panel's
@@ -1394,7 +1403,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # running operation plus the disarm transition and state writes below
         # take longer.
         user_context = self._context
-        if not await self._wait_until_idle(duplicate_of="disarm"):
+        if not await self._wait_until_idle(duplicate_of="disarm", disarm=True):
             _LOGGER.debug(
                 "Disarm ignored for %s: a disarm is already in progress",
                 self.installation.number,
@@ -1549,9 +1558,12 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                         and exc.allow_forcing
                         and self._auto_force_is_active
                     ):
-                        if self._operation.has_waiters or press != self._arm_presses:
+                        if (
+                            self._operation.has_disarm_waiters
+                            or press != self._arm_presses
+                        ):
                             _LOGGER.debug(
-                                "Auto-force retry skipped for %s: another command is waiting",
+                                "Auto-force retry skipped for %s: a disarm or newer arm is waiting",
                                 self.installation.number,
                             )
                             raise
@@ -1624,7 +1636,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             if auto_forced and first_exc is not None:
                 self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
             if auto_forced and self._notifications_enabled:
-                self._notify_force_armed(effective_bypassed or [])
+                self._notify_force_armed(effective_bypassed or [], unconfirmed=True)
         except OperationTimeoutError as err:
             assert target is not None  # set before the transition that raised
             await self._handle_operation_timeout(err, verb="arm", target=target)
@@ -1645,7 +1657,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             if auto_forced and first_exc is not None:
                 self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
             if auto_forced and self._notifications_enabled:
-                self._notify_force_armed(effective_bypassed or [])
+                self._notify_force_armed(effective_bypassed or [], unconfirmed=True)
         except ArmingExceptionError as exc:
             self._set_force_context(exc, mode)
             answered = self._show_last_arm_result()
@@ -1691,16 +1703,31 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 self._handle_arm_disarm_error(err, "arm_failed")
                 self.async_write_ha_state()
                 await self._add_arm_failed_activity(err, user_context)
-        except HomeAssistantError:
-            self._state = self._last_state
-            self.async_write_ha_state()
+        except HomeAssistantError as err:
+            if first_exc is not None:
+                self._set_force_context(first_exc, mode)
+                answered = self._show_last_arm_result()
+                self._fire_arming_exception_event(first_exc, mode)
+                self.async_write_ha_state()
+                if answered:
+                    await self.coordinator.async_request_refresh()
+                await self._add_arm_failed_activity(
+                    err,
+                    user_context,
+                    exceptions=[
+                        _to_activity_exception(e) for e in first_exc.exceptions
+                    ],
+                )
+            else:
+                self._state = self._last_state
+                self.async_write_ha_state()
             raise
         finally:
             self._operation.end()
 
     async def _add_arm_failed_activity(
         self,
-        err: VerisureOwaError,
+        err: VerisureOwaError | HomeAssistantError,
         context: Context | None,
         exceptions: list[ActivityException] | None = None,
     ) -> None:
@@ -1890,16 +1917,22 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._attr_extra_state_attributes.pop("arm_exception_active", None)
         self._attr_extra_state_attributes.pop("force_arm_available", None)
 
-    def _notify_force_armed(self, bypassed: list[dict[str, Any]]) -> None:
-        """Schedule the "force-armed" confirmation (sync-callable)."""
-        self.hass.async_create_task(self._async_notify_force_armed(bypassed))
+    def _notify_force_armed(
+        self, bypassed: list[dict[str, Any]], *, unconfirmed: bool = False
+    ) -> None:
+        """Schedule the "force-armed" (or unconfirmed) notification (sync-callable)."""
+        self.hass.async_create_task(
+            self._async_notify_force_armed(bypassed, unconfirmed=unconfirmed)
+        )
 
-    async def _async_notify_force_armed(self, bypassed: list[dict[str, Any]]) -> None:
-        """Send the persistent + mobile "force-armed" confirmation.
+    async def _async_notify_force_armed(
+        self, bypassed: list[dict[str, Any]], *, unconfirmed: bool = False
+    ) -> None:
+        """Send the persistent + mobile "force-armed" notification.
 
         The counterpart to the arm-exception prompt: an auto-forced arm
-        suppresses the prompt and, on success, sends this instead so the user
-        learns their alarm armed past the listed exceptions.
+        suppresses the prompt and sends this instead so the user learns their
+        alarm armed (or was sent unconfirmed) past the listed exceptions.
         """
         items, non_open = _format_exception_lines(self.hass, bypassed, [])
         if items:
@@ -1909,7 +1942,16 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             sensor_list = "- (unknown sensor)"
             short_details = "open sensor"
 
-        key = "armed_with_sensor_exceptions" if non_open else "armed_with_exceptions"
+        if unconfirmed:
+            key = (
+                "force_arm_unconfirmed_exceptions"
+                if non_open
+                else "force_arm_unconfirmed"
+            )
+        else:
+            key = (
+                "armed_with_sensor_exceptions" if non_open else "armed_with_exceptions"
+            )
         entry = get_notification_strings(self.hass, key)
         title = entry.get("title", "")
         persistent_message = entry.get("message", "").replace(

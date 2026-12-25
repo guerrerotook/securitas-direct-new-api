@@ -169,8 +169,8 @@ describe("card arm dispatch delegates auto-force to the server", () => {
     });
   });
 
-  it("notifies action failure when arm service call rejects", async () => {
-    const callService = vi.fn().mockRejectedValue(new Error("arm failed"));
+  it("swallows rejected arm service calls without a duplicate toast", async () => {
+    const callService = vi.fn().mockRejectedValue({ code: "unknown_error", message: "arm failed" });
     const card = mountAlarmCard({
       hass: makeHass({ callService, states: { [ENTITY]: disarmed() } }),
     });
@@ -181,12 +181,12 @@ describe("card arm dispatch delegates auto-force to the server", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(notified).toHaveBeenCalledOnce();
-    expect(notified.mock.calls[0][0].detail.message).toContain("arm failed");
+    expect(callService).toHaveBeenCalledOnce();
+    expect(notified).not.toHaveBeenCalled();
   });
 
-  it("notifies action failure when PIN submission rejects after keypad closes", async () => {
-    const callService = vi.fn().mockRejectedValue(new Error("invalid PIN"));
+  it("swallows rejected PIN submissions after keypad closes without a duplicate toast", async () => {
+    const callService = vi.fn().mockRejectedValue({ code: "invalid_code", message: "invalid PIN" });
     const card = mountAlarmCard({
       hass: makeHass({
         callService,
@@ -209,7 +209,7 @@ describe("card arm dispatch delegates auto-force to the server", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(notified).toHaveBeenCalledOnce();
-    expect(notified.mock.calls[0][0].detail.message).toContain("invalid PIN");
+    expect(callService).toHaveBeenCalledOnce();
+    expect(notified).not.toHaveBeenCalled();
   });
 });

@@ -534,17 +534,21 @@ The recorded code becomes unconfirmed (`mark_confirmed_provisional()`) after a c
       Force Arm / Cancel action buttons
    c. Server-side auto-force-arm: if CONF_AUTO_FORCE_ARM and
       auto_force_arm_active are both enabled, allow_forcing is True, and no
-      newer command is waiting on InstallationOperation (has_waiters is False
-      and press == _arm_presses), set_arm_state() retries once inside the same
-      operation lock with the exception's reference_id and suid. On success (or
-      unconfirmed timeout), it fires verisure_owa_arming_exception with
-      auto_forced=True and allow_forcing=False (no _force_context stored), the
-      built-in handler skips auto_forced events, and _notify_force_armed() sends
-      the confirmation when force_arm_notifications is enabled. If the forced
-      retry fails with VerisureOwaError, _force_context and the blocking event
-      are restored from the first exception and the activity entry carries its
-      sensors; if it times out, ARMED_WITH_EXCEPTIONS records the bypassed
-      sensors.
+      disarm/partial_disarm is waiting on InstallationOperation
+      (has_disarm_waiters is False) or newer arm on this same panel
+      (press == _arm_presses), set_arm_state() retries once inside the same
+      operation lock with the exception's reference_id and suid (a sibling
+      panel's queued arm waits its turn). On success (or unconfirmed timeout),
+      it fires verisure_owa_arming_exception with auto_forced=True and
+      allow_forcing=False (no _force_context stored), the built-in handler
+      skips auto_forced events, and _notify_force_armed() sends the
+      confirmation (or unconfirmed wording on timeout) when
+      force_arm_notifications is enabled. Forced HTTP 400/404 rejections do
+      not blacklist the plain command in unsupported_commands. If the forced
+      retry fails with VerisureOwaError (or HomeAssistantError), _force_context
+      and the blocking event are restored from the first exception and the
+      activity entry carries its sensors; if it times out,
+      ARMED_WITH_EXCEPTIONS records the bypassed sensors.
 5. If an earlier command of this arm was answered (_last_arm_result), show
    that answer and request a coordinator refresh so the other panels catch
    up; otherwise the state reverts to _last_state

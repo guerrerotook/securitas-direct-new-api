@@ -115,7 +115,7 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
         if not circuits:
             return None
         try:
-            await self._wait_until_idle()
+            await self._wait_until_idle(disarm=True)
         except HomeAssistantError:
             return False
         # target stays None when the state is unreadable or unconfirmed; the
