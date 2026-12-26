@@ -2,12 +2,14 @@
 
 The API client is the guarantee (see test_client_read_only.py); these tests
 cover what the user meets first: no arm buttons on the alarm, and a clear
-"read-only mode" error from any arm/disarm/lock/capture call instead of a
-request that the client would refuse anyway.
+"read-only mode" error from any disarm/lock/capture call instead of a request
+that the client would refuse anyway. The last class runs the full stack with
+two entries for one installation.
 """
 
 from __future__ import annotations
 
+import contextlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -18,13 +20,14 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.components.lock import LockEntityFeature
 from homeassistant.exceptions import ServiceValidationError
 
+from custom_components.securitas import DOMAIN, async_setup_entry, async_unload_entry
 from custom_components.securitas.alarm_control_panel import (
     AnnexVerisureOwaAlarmPanel,
     InteriorVerisureOwaAlarmPanel,
     PerimeterVerisureOwaAlarmPanel,
 )
 from custom_components.securitas.camera import VerisureCamera
-from custom_components.securitas.const import CONF_READ_ONLY
+from custom_components.securitas.const import CONF_INSTALLATION, CONF_READ_ONLY
 from custom_components.securitas.coordinators import CameraCoordinator, CameraData
 from custom_components.securitas.verisure_owa_api import Installation
 from custom_components.securitas.verisure_owa_api.const import STD_DEFAULTS
@@ -34,7 +37,9 @@ from custom_components.securitas.verisure_owa_api.models import (
     SmartLock,
 )
 from tests import test_ha_platforms
-from tests.conftest import make_installation
+from tests.conftest import make_config_entry_data, make_installation
+from tests.ha_harness import MockConfigEntry
+from tests.mock_graphql import queue_standard_setup
 from tests.test_alarm_panel import make_alarm
 from tests.test_ha_platforms import _drain_lock_tasks, make_lock
 
@@ -117,6 +122,22 @@ class TestAlarmServices:
 
         assert err.value.translation_key == "read_only_mode"
         alarm.client.arm_alarm.assert_not_called()
+
+    async def test_a_lock_in_another_entry_cannot_disarm_it(self):
+        """A lock's unlock-disarm reaches the panel through main_panel_for().
+
+        With two entries for one installation, the lock may belong to the
+        entry that is not read-only; the panel refuses it all the same. It
+        reports a failed disarm (False), as the lock's callers expect, rather
+        than raising into the unlock running beside it.
+        """
+        alarm = make_alarm(config=_alarm_config(True))
+        alarm._state = AlarmControlPanelState.ARMED_AWAY
+
+        assert await alarm.execute_partial_disarm(["interior"]) is False
+
+        alarm.client.disarm_alarm.assert_not_called()
+        assert alarm._state == AlarmControlPanelState.ARMED_AWAY
 
     async def test_read_only_is_refused_before_the_pin_is_checked(self):
         """The read-only error wins over a wrong PIN: the PIN is not the issue."""
@@ -260,3 +281,91 @@ class TestCamera:
 
         camera_add.assert_called_once()
         button_add.assert_not_called()
+
+
+# ── Two entries for one installation (full stack, real client) ──────────────
+
+
+class TestTwoEntriesForOneInstallation:
+    """A duplicate entry for the installation cannot lift read-only mode."""
+
+    NUMINST = "123456"
+
+    @pytest.fixture
+    async def setup_entry(self, hass, mock_server):
+        """Set up entries through async_setup_entry; unload them afterwards."""
+        loaded: list[MockConfigEntry] = []
+
+        async def _setup(name: str, *, read_only: bool) -> MockConfigEntry:
+            queue_standard_setup(mock_server, numinst=self.NUMINST)
+            data = make_config_entry_data(delay_check_operation=0)
+            data[CONF_INSTALLATION] = self.NUMINST
+            entry = MockConfigEntry(
+                domain=DOMAIN,
+                data=data,
+                options={CONF_READ_ONLY: read_only},
+                unique_id=name,
+            )
+            entry.add_to_hass(hass)
+            with (
+                patch(
+                    "custom_components.securitas.async_get_clientsession",
+                    return_value=mock_server.make_http_client(),
+                ),
+                patch(
+                    "homeassistant.config_entries.ConfigEntries"
+                    ".async_forward_entry_setups",
+                    return_value=True,
+                ),
+            ):
+                assert await async_setup_entry(hass, entry) is True
+            loaded.append(entry)
+            return entry
+
+        yield _setup
+
+        for entry in reversed(loaded):
+            entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id) or {}
+            for key in (
+                "alarm_coordinator",
+                "sentinel_coordinator",
+                "lock_coordinator",
+                "activity_coordinator",
+            ):
+                if (coord := entry_data.get(key)) is not None:
+                    with contextlib.suppress(Exception):
+                        await coord.async_shutdown()
+            with (
+                contextlib.suppress(Exception),
+                patch(
+                    "homeassistant.config_entries.ConfigEntries.async_unload_platforms",
+                    return_value=True,
+                ),
+            ):
+                await async_unload_entry(hass, entry)
+
+    def _client(self, hass, entry):
+        return hass.data[DOMAIN][entry.entry_id]["hub"].client
+
+    async def test_a_normal_entry_set_up_after_a_read_only_one_keeps_it(
+        self, hass, setup_entry
+    ):
+        read_only = await setup_entry("read-only", read_only=True)
+        normal = await setup_entry("normal", read_only=False)
+
+        client = self._client(hass, normal)
+        assert client is self._client(hass, read_only)
+        assert client.read_only_installations == frozenset({self.NUMINST})
+
+    async def test_unloading_the_read_only_entry_lifts_it(self, hass, setup_entry):
+        read_only = await setup_entry("read-only", read_only=True)
+        normal = await setup_entry("normal", read_only=False)
+        client = self._client(hass, normal)
+
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_unload_platforms",
+            return_value=True,
+        ):
+            assert await async_unload_entry(hass, read_only) is True
+
+        assert client.read_only_installations == frozenset()

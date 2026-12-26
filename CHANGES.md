@@ -6,7 +6,7 @@ Most recent at the top.  For changes prior to v5, see [the GitHub release notes]
 
 ### Added
 
-- **Read-only mode** ([#677](https://github.com/guerrerotook/securitas-direct-new-api/issues/677)): a new option, **Read-only mode**, lets Home Assistant follow your alarm without being able to act on it. With it on, the integration never arms, disarms, locks, unlocks or takes pictures for that installation, whatever asks it to: dashboards, automations, scripts and voice assistants get a clear error instead. The alarm state, the activity log and the `verisure_owa_activity` events keep working, so arming and disarming can still trigger your automations. It is off by default, so nothing changes unless you turn it on. See [Read-only mode](README.md#read-only-mode).
+- **Read-only mode** ([#677](https://github.com/guerrerotook/securitas-direct-new-api/issues/677)): a new option, **Read-only mode**, lets Home Assistant follow your alarm without being able to act on it. With it on, the integration never arms, disarms, locks, unlocks or takes pictures for that installation, whatever asks it to, from dashboards, automations, scripts or voice assistants: the alarm panels offer no arm modes, so Home Assistant refuses to arm them, and disarming, locking, unlocking and taking pictures fail with a *read-only mode* error. The alarm state, the activity log and the `verisure_owa_activity` events keep working, so arming and disarming can still trigger your automations. It is off by default, so nothing changes unless you turn it on. See [Read-only mode](README.md#read-only-mode).
 
 ### Fixed
 

@@ -1840,15 +1840,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         lock_coord: LockCoordinator | None = None
         activity_coord: ActivityCoordinator | None = None
 
+        # Read-only mode is held per installation on the shared client, for
+        # as long as any entry asks for it, so a second entry for the same
+        # installation cannot lift it. Drop any hold this entry still has
+        # first: a setup that failed after taking one is never unloaded. An
+        # older entry without CONF_INSTALLATION covers every installation.
+        client.client.release_read_only(entry.entry_id)
+        if config[CONF_READ_ONLY]:
+            for device in devices:
+                client.client.set_read_only(
+                    device.installation.number, True, owner=entry.entry_id
+                )
+
         # Use the first installation for shared coordinators.
         # (Each config entry is scoped to one installation via CONF_INSTALLATION.)
         if devices:
             first_installation = devices[0].installation
-            # Set on every setup, so a reused shared hub and an options change
-            # (which reloads the entry) both pick up the current choice.
-            client.client.set_read_only(
-                first_installation.number, config[CONF_READ_ONLY]
-            )
             alarm_coord = AlarmCoordinator(
                 hass,
                 client.client,
@@ -2263,6 +2270,9 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
             # A closing config flow lets go without this lock, so the session
             # may be gone by the time the lock is ours.
             if username in sessions:
+                sessions[username]["hub"].client.release_read_only(
+                    config_entry.entry_id
+                )
                 _release_shared_session(hass, sessions, username, config_entry)
 
     # Clean up per-entry data

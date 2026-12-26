@@ -1,6 +1,7 @@
-"""Read-only mode: the GraphQL operations a read-only client may send.
+"""Read-only mode: the GraphQL operations a read-only installation allows.
 
-A client built with ``read_only=True`` sends only the operations in
+For an installation put in read-only mode with the client's
+``set_read_only()``, the client sends only the operations in
 ``READ_ONLY_ALLOWED_OPERATIONS`` and refuses every other one before it reaches
 the transport. It is an allowlist on purpose: an operation added later is
 blocked in read-only mode until someone decides it only reads.
@@ -46,22 +47,26 @@ READ_ONLY_ALLOWED_OPERATIONS: frozenset[str] = frozenset(
         # Comfort sensors.
         "Sentinel",
         "AirQuality",
+        # Polls for the result of a command already sent. They only read: if
+        # read-only mode is turned on while a command is running, refusing the
+        # poll would report a failed arm for an alarm that may still arm. The
+        # commands themselves stay blocked.
+        "ArmStatus",
+        "DisarmStatus",
+        "xSChangeSmartlockModeStatus",
+        "RequestImagesStatus",
     }
 )
 
 READ_ONLY_BLOCKED_OPERATIONS: frozenset[str] = frozenset(
     {
-        # Arm and disarm, with the polls that follow them.
+        # Arm and disarm.
         "xSArmPanel",
-        "ArmStatus",
         "xSDisarmPanel",
-        "DisarmStatus",
-        # Smart-lock lock/unlock, with its poll.
+        # Smart-lock lock/unlock.
         "xSChangeSmartlockMode",
-        "xSChangeSmartlockModeStatus",
-        # Asks the cameras to take new pictures, with its poll.
+        # Asks the cameras to take new pictures.
         "RequestImages",
-        "RequestImagesStatus",
     }
 )
 

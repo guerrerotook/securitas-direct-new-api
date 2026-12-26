@@ -517,6 +517,7 @@ def make_securitas_hub_mock(**overrides) -> MagicMock:
     # Synchronous on the real client: an AsyncMock call would leave a coroutine
     # nobody awaits.
     hub.client.set_read_only = MagicMock()
+    hub.client.release_read_only = MagicMock()
     hub.country = "ES"
     hub.lang = "es"
     hub.config = {}

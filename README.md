@@ -168,12 +168,12 @@ Tick **Read-only mode** if you only want Home Assistant to *follow* the alarm, f
 
 With it on, for that installation:
 
-- The alarm panels show no arm buttons, and arming, disarming or force-arming from anywhere in Home Assistant (dashboards, automations, scripts, voice assistants) fails with a *read-only mode* error.
-- Smart locks still show whether they are locked, but lock, unlock and open fail the same way, and the integration's own [auto-lock on arm](#lock-automations) does not run.
+- The alarm panels show no arm buttons. As they offer no arm modes, Home Assistant itself refuses the standard arm actions: arming a named panel reports that the panel does not support the action, and arming with `entity_id: all` skips the panel without an error. Disarming, and the integration's **Force arm** action, fail with a *read-only mode* error, from anywhere in Home Assistant (dashboards, automations, scripts, voice assistants).
+- Smart locks still show whether they are locked, but lock and unlock fail with the same error, **Open** is not offered, and the integration's own [auto-lock on arm](#lock-automations) does not run.
 - Cameras still show the latest pictures, but **Capture image** fails, and the deprecated **Capture** button is not created.
 - The alarm state, the activity log, the activity `event` entity and the `verisure_owa_activity` events work as usual, so automations triggered by arming and disarming keep working.
 
-The integration enforces this where it talks to Verisure, not only in the entities: for a read-only installation it sends Verisure only requests that read, so nothing in Home Assistant can arm or disarm it, whatever asks.
+The integration enforces this where it talks to Verisure, not only in the entities: for a read-only installation it sends Verisure only requests that read, so nothing in Home Assistant can arm or disarm it, whatever asks. If two entries are set up for the same installation, it stays read-only while either of them has the option on.
 
 Read-only mode limits Home Assistant, not your Verisure account. The integration still keeps a sign-in to your account, which could arm or disarm outside Home Assistant, so keep your Home Assistant backups private as before. Anyone who can change the integration's options can also turn read-only mode off.
 

@@ -10,7 +10,7 @@ import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 import voluptuous as vol
@@ -506,11 +506,7 @@ class TestAsyncSetupEntry:
         assert "hub" in hass.data[DOMAIN][entry.entry_id]
         assert "devices" in hass.data[DOMAIN][entry.entry_id]
 
-    @pytest.mark.parametrize("read_only", [True, False])
-    async def test_setup_applies_read_only_to_the_installation(
-        self, hass, mock_hub, read_only
-    ):
-        """The shared client learns this entry's installation read-only state."""
+    async def _setup_with_read_only(self, hass, mock_hub, read_only: bool):
         entry = MockConfigEntry(
             domain=DOMAIN,
             data=make_config_entry_data(),
@@ -528,10 +524,47 @@ class TestAsyncSetupEntry:
             ),
         ):
             await async_setup_entry(hass, entry)
+        return entry
+
+    async def test_setup_puts_the_installation_in_read_only_mode(self, hass, mock_hub):
+        """The shared client holds the installation read-only for this entry."""
+        entry = await self._setup_with_read_only(hass, mock_hub, True)
 
         mock_hub.client.set_read_only.assert_called_once_with(
-            make_installation().number, read_only
+            make_installation().number, True, owner=entry.entry_id
         )
+
+    async def test_setup_first_drops_any_hold_left_by_this_entry(self, hass, mock_hub):
+        """A setup that failed after taking a hold never had it released.
+
+        HA does not call async_unload_entry for an entry waiting to retry, so
+        the hold is dropped here, before the entry's current choice applies.
+        """
+        entry = await self._setup_with_read_only(hass, mock_hub, False)
+
+        mock_hub.client.release_read_only.assert_called_once_with(entry.entry_id)
+        mock_hub.client.set_read_only.assert_not_called()
+
+    async def test_setup_puts_every_installation_of_an_older_entry_in_read_only(
+        self, hass, mock_hub
+    ):
+        """An entry with no CONF_INSTALLATION covers every installation."""
+        mock_hub.client.list_installations = AsyncMock(
+            return_value=[
+                make_installation(number="111"),
+                make_installation(number="222", alias="Office"),
+            ]
+        )
+
+        entry = await self._setup_with_read_only(hass, mock_hub, True)
+
+        assert hass.data[DOMAIN][entry.entry_id]["devices"][1].installation.number == (
+            "222"
+        )
+        assert mock_hub.client.set_read_only.call_args_list == [
+            call("111", True, owner=entry.entry_id),
+            call("222", True, owner=entry.entry_id),
+        ]
 
     async def test_setup_registers_each_accounts_kept_password(self, hass, mock_hub):
         """Two accounts' kept passwords stay redacted side by side."""
@@ -1725,6 +1758,34 @@ class TestAsyncUpdateOptions:
 
 class TestAsyncUnloadEntry:
     """Tests for async_unload_entry()."""
+
+    async def test_unload_releases_the_entrys_read_only_holds(self, hass):
+        """Another entry may still hold the installation read-only; this one lets go."""
+        hub = make_securitas_hub_mock()
+        entry = MockConfigEntry(domain=DOMAIN, data=make_config_entry_data())
+        entry.add_to_hass(hass)
+        entry2 = MockConfigEntry(domain=DOMAIN, data=make_config_entry_data())
+        entry2.add_to_hass(hass)
+        hass.data[DOMAIN] = {
+            entry.entry_id: {"hub": hub, "devices": []},
+            entry2.entry_id: {"hub": hub, "devices": []},
+            "sessions": {
+                entry.data[CONF_USERNAME]: {
+                    "hub": hub,
+                    "holders": {entry.entry_id, entry2.entry_id},
+                }
+            },
+        }
+
+        with patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            new_callable=AsyncMock,
+            return_value=True,
+        ):
+            assert await async_unload_entry(hass, entry) is True
+
+        hub.client.release_read_only.assert_called_once_with(entry.entry_id)
 
     async def test_unload_success(self, hass):
         """Unload should unload platforms and clean hass.data."""

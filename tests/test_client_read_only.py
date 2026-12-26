@@ -57,6 +57,11 @@ def _make_client(transport) -> VerisureOwaClient:
     return c
 
 
+# The config entries that ask for read-only mode (set_read_only's owner).
+ENTRY_A = "entry-a"
+ENTRY_B = "entry-b"
+
+
 def _body(operation: str) -> dict:
     return {"operationName": operation, "variables": {}, "query": ""}
 
@@ -65,7 +70,7 @@ def _body(operation: str) -> dict:
 def read_only_client(transport):
     """An authenticated client with installation 123456 marked read-only."""
     c = _make_client(transport)
-    c.set_read_only(_make_installation().number, True)
+    c.set_read_only(_make_installation().number, True, owner=ENTRY_A)
     return c
 
 
@@ -162,7 +167,7 @@ class TestReadOnlyGuard:
         self, read_only_client, transport
     ):
         installation = _make_installation()
-        read_only_client.set_read_only(installation.number, False)
+        read_only_client.set_read_only(installation.number, False, owner=ENTRY_A)
         transport.execute.return_value = arm_submit_response()
 
         await read_only_client._send(
@@ -170,6 +175,98 @@ class TestReadOnlyGuard:
         )
 
         transport.execute.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "operation",
+        [
+            "ArmStatus",
+            "DisarmStatus",
+            "xSChangeSmartlockModeStatus",
+            "RequestImagesStatus",
+        ],
+    )
+    async def test_the_poll_for_a_command_already_sent_still_works(
+        self, read_only_client, transport, operation
+    ):
+        """A poll only reads the result of a command sent before read-only.
+
+        Refusing it would report a failed arm for an alarm that may still arm.
+        """
+        transport.execute.return_value = {}
+
+        await read_only_client._send(
+            _body(operation), operation, installation=_make_installation()
+        )
+
+        transport.execute.assert_called_once()
+
+
+class TestReadOnlyHolders:
+    """Read-only lasts while any config entry for the installation asks for it."""
+
+    @pytest.fixture
+    def client(self, transport):
+        return _make_client(transport)
+
+    async def _arm(self, client: VerisureOwaClient) -> None:
+        await client._send(
+            _body("xSArmPanel"), "xSArmPanel", installation=_make_installation()
+        )
+
+    async def test_a_second_entry_asking_for_read_write_does_not_lift_it(
+        self, client, transport
+    ):
+        number = _make_installation().number
+        client.set_read_only(number, True, owner=ENTRY_A)
+        client.set_read_only(number, False, owner=ENTRY_B)
+
+        assert client.read_only_installations == frozenset({number})
+        with pytest.raises(ReadOnlyModeError):
+            await self._arm(client)
+        transport.execute.assert_not_called()
+
+    async def test_it_lasts_until_the_last_entry_asking_lets_go(
+        self, client, transport
+    ):
+        number = _make_installation().number
+        client.set_read_only(number, True, owner=ENTRY_A)
+        client.set_read_only(number, True, owner=ENTRY_B)
+
+        client.set_read_only(number, False, owner=ENTRY_A)
+        with pytest.raises(ReadOnlyModeError):
+            await self._arm(client)
+
+        client.set_read_only(number, False, owner=ENTRY_B)
+        transport.execute.return_value = arm_submit_response()
+        await self._arm(client)
+        transport.execute.assert_called_once()
+
+    async def test_releasing_an_entry_drops_its_hold_on_every_installation(
+        self, client
+    ):
+        client.set_read_only("111", True, owner=ENTRY_A)
+        client.set_read_only("222", True, owner=ENTRY_A)
+        client.set_read_only("222", True, owner=ENTRY_B)
+
+        client.release_read_only(ENTRY_A)
+
+        assert client.read_only_installations == frozenset({"222"})
+
+    async def test_stopping_on_an_installation_nobody_holds_changes_nothing(
+        self, client
+    ):
+        client.set_read_only("111", True, owner=ENTRY_A)
+
+        client.set_read_only("222", False, owner=ENTRY_A)
+
+        assert client.read_only_installations == frozenset({"111"})
+
+    async def test_releasing_an_entry_that_holds_nothing_changes_nothing(self, client):
+        client.set_read_only("111", True, owner=ENTRY_A)
+
+        client.release_read_only(ENTRY_B)
+
+        assert client.read_only_installations == frozenset({"111"})
 
     def test_read_only_error_is_a_verisure_error(self):
         """Callers that already handle VerisureOwaError keep working."""
