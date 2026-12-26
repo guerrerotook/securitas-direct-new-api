@@ -112,7 +112,7 @@
                             "auto_force_arm": "Mostrar uma caixa de armar forçado automático nos controles do alarme"
                         },
                         "data_description": {
-                            "auto_force_arm": "Quando ativado, a janela de informações do alarme e um cartão Bloco (Tile) com os Modos de alarme e o recurso Verisure OWA Open Sensors (e o cartão de alarme obsoleto) mostram uma caixa que arma forçadamente de forma automática ignorando portas/janelas abertas, em vez de esperar sua confirmação. Só atua em um armamento iniciado pelos botões ao lado. A escolha é lembrada por dispositivo no navegador. Deixe desativado se sua central não suportar o armar forçado."
+                            "auto_force_arm": "Quando ativado, a janela de informações do alarme, um cartão Bloco (Tile) com os Modos de alarme e o recurso Verisure OWA Open Sensors, e o cartão de alarme obsoleto mostram um interruptor no servidor para armar forçadamente de forma automática (também controlável via verisure_owa.set_auto_force_arm). Quando ligado, os armamentos bloqueados a partir do painel, voz ou automações tentam novamente automaticamente com forçamento perante exceções forçáveis (sensores abertos, bateria fraca, supervisão) e enviam uma confirmação com o que foi ignorado. Deixe desativado se sua central não suportar o armar forçado."
                         }
                     },
                     "subpanels": {
@@ -185,7 +185,7 @@
                             "auto_force_arm": "Mostrar uma caixa de armar forçado automático nos controles do alarme"
                         },
                         "data_description": {
-                            "auto_force_arm": "Quando ativado, a janela de informações do alarme e um cartão Bloco (Tile) com os Modos de alarme e o recurso Verisure OWA Open Sensors (e o cartão de alarme obsoleto) mostram uma caixa que arma forçadamente de forma automática ignorando portas/janelas abertas, em vez de esperar sua confirmação. Só atua em um armamento iniciado pelos botões ao lado. A escolha é lembrada por dispositivo no navegador. Deixe desativado se sua central não suportar o armar forçado."
+                            "auto_force_arm": "Quando ativado, a janela de informações do alarme, um cartão Bloco (Tile) com os Modos de alarme e o recurso Verisure OWA Open Sensors, e o cartão de alarme obsoleto mostram um interruptor no servidor para armar forçadamente de forma automática (também controlável via verisure_owa.set_auto_force_arm). Quando ligado, os armamentos bloqueados a partir do painel, voz ou automações tentam novamente automaticamente com forçamento perante exceções forçáveis (sensores abertos, bateria fraca, supervisão) e enviam uma confirmação com o que foi ignorado. Deixe desativado se sua central não suportar o armar forçado."
                         }
                     },
                     "subpanels": {

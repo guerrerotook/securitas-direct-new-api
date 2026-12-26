@@ -252,11 +252,17 @@ class InstallationOperation:
         self.kind: OperationKind | None = None
         self.panels: frozenset[object] = frozenset()
         self.mode: str | None = None
+        self._disarm_waiters: int = 0
 
     @property
     def running(self) -> bool:
         """True from ``begin`` until ``end``."""
         return not self._idle.is_set()
+
+    @property
+    def has_disarm_waiters(self) -> bool:
+        """True while a disarm (or partial_disarm) is queued waiting."""
+        return self._disarm_waiters > 0
 
     def begin(
         self, kind: OperationKind, panels: Iterable[object], mode: str | None = None
@@ -276,9 +282,15 @@ class InstallationOperation:
         self.mode = None
         self._idle.set()
 
-    async def wait_idle(self) -> None:
+    async def wait_idle(self, *, disarm: bool = False) -> None:
         """Return once no operation runs."""
-        await self._idle.wait()
+        if disarm:
+            self._disarm_waiters += 1
+        try:
+            await self._idle.wait()
+        finally:
+            if disarm:
+                self._disarm_waiters -= 1
 
 
 class AlarmCoordinator(DataUpdateCoordinator[AlarmStatusData]):

@@ -11,6 +11,7 @@ export function makeAlarmEntity({
   wafBlocked = false,
   refreshFailed = false,
   autoForceArmEnabled = false,
+  autoForceArmActive = false,
   friendlyName = "Test Alarm",
 } = {}) {
   return {
@@ -26,6 +27,7 @@ export function makeAlarmEntity({
       waf_blocked: wafBlocked,
       refresh_failed: refreshFailed,
       auto_force_arm_enabled: autoForceArmEnabled,
+      auto_force_arm_active: autoForceArmActive,
     },
   };
 }

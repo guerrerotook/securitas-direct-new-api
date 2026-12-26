@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../custom_components/securitas/www/verisure-owa-alarm-chip.js";
 import { makeHass } from "../fixtures/hass.js";
 import { makeAlarmEntity } from "../fixtures/entities.js";
@@ -8,14 +8,9 @@ import {
   autoForceCheckbox as checkbox,
   autoForceToggle as toggle,
   buildTile,
-  closePinPrompt,
-  makeModesControl,
-  openPinPrompt,
   pressMode,
-  submitPin,
   wrapFeature,
 } from "../fixtures/ha-alarm-dom.js";
-import { importMoreInfo } from "../fixtures/more-info.js";
 
 const ENTITY = "alarm_control_panel.test";
 
@@ -243,8 +238,6 @@ describe("Verisure OWA Tile Card open-sensor feature", () => {
 });
 
 describe("Verisure OWA Tile feature auto-force-arm tick box", () => {
-  const LS_KEY = `verisure-owa:auto-force-arm:${ENTITY}`;
-
   function alarmEntity(overrides = {}) {
     return { ...makeAlarmEntity({ autoForceArmEnabled: true, ...overrides }), entity_id: ENTITY };
   }
@@ -259,7 +252,6 @@ describe("Verisure OWA Tile feature auto-force-arm tick box", () => {
   function addOurFeature(tileParts, hass) {
     const feature = document.createElement("verisure-owa-arm-exception");
     feature.setConfig({ type: "custom:verisure-owa-arm-exception" });
-    // HA assigns hass and context before the feature is connected.
     feature.hass = hass;
     feature.context = { entity_id: ENTITY };
     const wrapper = wrapFeature(feature);
@@ -285,21 +277,12 @@ describe("Verisure OWA Tile feature auto-force-arm tick box", () => {
     return hass;
   }
 
-  function armWithException(feature, callService) {
-    push(feature, alarmEntity({ state: "arming" }), callService);
-    push(feature, alarmEntity({ forceArmAvailable: true, armExceptions: ["Door"] }), callService);
-  }
-
-  beforeEach(() => {
-    localStorage.clear();
-  });
-
   describe("visibility", () => {
     it("shows the labelled tick box below the Alarm modes feature while disarmed", () => {
       const { feature, wrapper } = mountTile();
 
       expect(toggle(feature)).not.toBeNull();
-      expect(toggle(feature).textContent).toBe("Automatically force-arm past open sensors");
+      expect(toggle(feature).textContent).toBe("Automatically force-arm past sensor exceptions");
       expect(checkbox(feature).localName).toBe("ha-checkbox");
       expect(feature.hidden).toBe(false);
       expect(wrapper.hidden).toBe(false);
@@ -387,7 +370,7 @@ describe("Verisure OWA Tile feature auto-force-arm tick box", () => {
       feature.hass = makeHass({ language: "es", states: { [ENTITY]: alarmEntity() } });
 
       expect(toggle(feature).textContent).toBe(
-        "Forzar armado automáticamente con sensores abiertos",
+        "Forzar armado automáticamente ante avisos de sensores",
       );
     });
 
@@ -395,13 +378,15 @@ describe("Verisure OWA Tile feature auto-force-arm tick box", () => {
       const { feature } = mountTile();
       feature.hass = makeHass({ language: "ca", states: { [ENTITY]: alarmEntity() } });
 
-      expect(toggle(feature).textContent).toBe("Força l’armat automàticament amb sensors oberts");
+      expect(toggle(feature).textContent).toBe(
+        "Força l’armat automàticament amb avisos de sensors",
+      );
     });
   });
 
-  describe("tick persistence", () => {
-    it("writes the tick to the per-device key shared with More Info", () => {
-      const { feature } = mountTile();
+  describe("server-side toggle behaviour", () => {
+    it("calls verisure_owa.set_auto_force_arm without leaking the change event", () => {
+      const { feature, callService } = mountTile();
       const outer = vi.fn();
       document.body.addEventListener("change", outer);
 
@@ -410,285 +395,38 @@ describe("Verisure OWA Tile feature auto-force-arm tick box", () => {
       cb.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       document.body.removeEventListener("change", outer);
 
-      expect(localStorage.getItem(LS_KEY)).toBe("true");
+      expect(callService).toHaveBeenCalledWith("verisure_owa", "set_auto_force_arm", {
+        entity_id: ENTITY,
+        enabled: true,
+      });
       expect(outer).not.toHaveBeenCalled();
-
-      cb.checked = false;
-      cb.dispatchEvent(new Event("change"));
-      expect(localStorage.getItem(LS_KEY)).toBe("false");
     });
 
-    it("reflects a tick made in the More Info dialog", async () => {
-      await importMoreInfo();
-      const { feature } = mountTile();
+    it("reflects auto_force_arm_active from entity state updates", () => {
+      const { feature } = mountTile({ entity: alarmEntity({ autoForceArmActive: false }) });
       expect(checkbox(feature).checked).toBe(false);
 
-      const moreInfo = document.createElement("more-info-verisure-owa-alarm");
-      moreInfo.hass = hassWith(alarmEntity());
-      moreInfo.stateObj = alarmEntity();
-      document.body.appendChild(moreInfo);
-      const moreInfoBox = moreInfo.shadowRoot.querySelector(".auto-force-checkbox");
-      moreInfoBox.checked = true;
-      moreInfoBox.dispatchEvent(new Event("change"));
-
+      push(feature, alarmEntity({ autoForceArmActive: true }));
       expect(checkbox(feature).checked).toBe(true);
     });
 
-    it("redraws once per click on the tick box", () => {
-      const { feature } = mountTile();
-      const render = vi.spyOn(feature, "_render");
-
-      const cb = checkbox(feature);
-      cb.checked = true;
-      cb.dispatchEvent(new Event("change"));
-
-      expect(render).toHaveBeenCalledOnce();
-      expect(checkbox(feature).checked).toBe(true);
-    });
-
-    it("reads the saved tick when the alarm is set, not on every update", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const { feature } = mountTile();
-      const read = vi.spyOn(globalThis.localStorage, "getItem");
-
-      push(feature, alarmEntity());
-      push(feature, alarmEntity());
-      const reads = read.mock.calls.length;
-      read.mockRestore();
-
-      expect(reads).toBe(0);
-      expect(checkbox(feature).checked).toBe(true);
-    });
-
-    it("reads the saved tick of a different alarm when the Tile switches to it", () => {
-      const OTHER = "alarm_control_panel.other";
-      localStorage.setItem(`verisure-owa:auto-force-arm:${OTHER}`, "true");
-      const { feature } = mountTile();
-      expect(checkbox(feature).checked).toBe(false);
-
-      const other = { ...alarmEntity(), entity_id: OTHER };
-      feature.hass = makeHass({ states: { [ENTITY]: alarmEntity(), [OTHER]: other } });
-      feature.context = { entity_id: OTHER };
-
-      expect(checkbox(feature).checked).toBe(true);
-    });
-
-    it("picks up a tick saved while it was removed", () => {
-      const { feature, wrapper, group } = mountTile();
-      wrapper.remove();
-
-      localStorage.setItem(LS_KEY, "true");
-      group("features").appendChild(wrapper);
-
-      expect(checkbox(feature).checked).toBe(true);
-    });
-
-    it("picks up a tick saved after an update while it was removed", () => {
-      const { feature, wrapper, group } = mountTile();
-      wrapper.remove();
-      push(feature, alarmEntity());
-
-      localStorage.setItem(LS_KEY, "true");
-      group("features").appendChild(wrapper);
-
-      expect(checkbox(feature).checked).toBe(true);
-    });
-
-    it("stops following ticks once removed", () => {
-      const { feature, wrapper, group } = mountTile();
-      const other = mountTile();
-      wrapper.remove();
-
-      const cb = checkbox(other.feature);
-      cb.checked = true;
-      cb.dispatchEvent(new Event("change"));
-      const render = vi.spyOn(feature, "_render");
-      cb.checked = false;
-      cb.dispatchEvent(new Event("change"));
-      expect(render).not.toHaveBeenCalled();
-
-      group("features").appendChild(wrapper);
-      cb.checked = true;
-      cb.dispatchEvent(new Event("change"));
-      expect(checkbox(feature).checked).toBe(true);
-    });
-  });
-
-  describe("auto-force acts only on this Tile's Alarm modes buttons", () => {
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it("force-arms an arm started from the Tile's Alarm modes feature", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, modes, callService } = mountTile();
+    it("does not trigger browser-side force_arm on state transitions", () => {
+      const { feature, modes, callService } = mountTile({
+        entity: alarmEntity({ autoForceArmActive: true }),
+      });
 
       pressMode(modes.select);
-      armWithException(feature, callService);
-
-      expect(callService).toHaveBeenCalledWith("verisure_owa", "suppress_arm_exception_prompt", {
-        entity_id: ENTITY,
-      });
-      expect(callService).toHaveBeenCalledWith("verisure_owa", "force_arm", {
-        entity_id: ENTITY,
-      });
-    });
-
-    it("force-arms an arm started from an inline Alarm modes feature", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, modes, callService } = mountTile({ modes: "inline" });
-
-      pressMode(modes.select);
-      armWithException(feature, callService);
-
-      expect(callService).toHaveBeenCalledWith("verisure_owa", "force_arm", {
-        entity_id: ENTITY,
-      });
-    });
-
-    it("does NOT force an arm started elsewhere", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, callService } = mountTile();
-
-      armWithException(feature, callService);
-
-      expect(autoForceCalls(callService)).toEqual([]);
-    });
-
-    it("does NOT force an arm started from another Tile's Alarm modes", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, callService } = mountTile();
-      const otherTile = buildTile();
-      const otherModes = addAlarmModes(otherTile);
-
-      pressMode(otherModes.select);
-      armWithException(feature, callService);
-
-      expect(autoForceCalls(callService)).toEqual([]);
-    });
-
-    it("ignores mode events from other features and disarm presses", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const tileParts = buildTile();
-      const modes = addAlarmModes(tileParts);
-      const { control: other, select: otherSelect } = makeModesControl(
-        "hui-select-options-card-feature",
+      push(feature, alarmEntity({ state: "arming", autoForceArmActive: true }), callService);
+      push(
+        feature,
+        alarmEntity({
+          state: "disarmed",
+          autoForceArmActive: true,
+          forceArmAvailable: true,
+          armExceptions: ["Door"],
+        }),
+        callService,
       );
-      tileParts.group("features").appendChild(wrapFeature(other));
-      const callService = vi.fn(async () => {});
-      const { feature } = addOurFeature(tileParts, hassWith(alarmEntity(), callService));
-
-      pressMode(otherSelect);
-      pressMode(modes.select, "disarmed");
-      armWithException(feature, callService);
-
-      expect(autoForceCalls(callService)).toEqual([]);
-    });
-
-    it("does NOT force an arm from elsewhere after the PIN prompt is cancelled", () => {
-      vi.useFakeTimers();
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, modes, callService } = mountTile();
-
-      pressMode(modes.select);
-      openPinPrompt(modes.select);
-      vi.advanceTimersByTime(3_000);
-      closePinPrompt();
-      armWithException(feature, callService);
-
-      expect(autoForceCalls(callService)).toEqual([]);
-    });
-
-    it("does NOT force an arm from another PIN prompt submitted after this one was cancelled", () => {
-      vi.useFakeTimers();
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, modes, callService } = mountTile();
-
-      pressMode(modes.select);
-      openPinPrompt(modes.select);
-      vi.advanceTimersByTime(3_000);
-      closePinPrompt();
-      vi.advanceTimersByTime(3_000);
-      submitPin();
-      armWithException(feature, callService);
-
-      expect(autoForceCalls(callService)).toEqual([]);
-    });
-
-    it("still forces an arm made after typing a PIN", () => {
-      vi.useFakeTimers();
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, modes, callService } = mountTile();
-
-      pressMode(modes.select);
-      openPinPrompt(modes.select);
-      vi.advanceTimersByTime(30_000);
-      submitPin();
-      armWithException(feature, callService);
-      closePinPrompt();
-
-      expect(callService).toHaveBeenCalledWith("verisure_owa", "force_arm", {
-        entity_id: ENTITY,
-      });
-    });
-
-    it("does NOT force an arm from elsewhere while the PIN prompt is still open", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, modes, callService } = mountTile();
-
-      pressMode(modes.select);
-      openPinPrompt(modes.select);
-      armWithException(feature, callService);
-
-      expect(autoForceCalls(callService)).toEqual([]);
-    });
-
-    it("does NOT force when the tick box is off", () => {
-      const { feature, modes, callService } = mountTile();
-
-      pressMode(modes.select);
-      armWithException(feature, callService);
-
-      expect(autoForceCalls(callService)).toEqual([]);
-    });
-
-    it("does not stop the mode event, so HA's own handler still arms", () => {
-      const { modes } = mountTile();
-      const outer = vi.fn();
-      document.body.addEventListener("value-changed", outer);
-
-      pressMode(modes.select);
-      document.body.removeEventListener("value-changed", outer);
-
-      expect(outer).toHaveBeenCalledOnce();
-    });
-
-    it("stops listening once disconnected and listens again on reconnect", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, wrapper, modes, group, callService } = mountTile();
-
-      wrapper.remove();
-      pressMode(modes.select);
-      armWithException(feature, callService);
-      expect(autoForceCalls(callService)).toEqual([]);
-
-      push(feature, alarmEntity(), callService);
-      group("features").appendChild(wrapper);
-      pressMode(modes.select);
-      armWithException(feature, callService);
-      expect(callService).toHaveBeenCalledWith("verisure_owa", "force_arm", {
-        entity_id: ENTITY,
-      });
-    });
-
-    it("forgets a button press when the Tile is removed and put back", () => {
-      localStorage.setItem(LS_KEY, "true");
-      const { feature, wrapper, modes, group, callService } = mountTile();
-
-      pressMode(modes.select);
-      wrapper.remove();
-      group("features").appendChild(wrapper);
-      armWithException(feature, callService);
 
       expect(autoForceCalls(callService)).toEqual([]);
     });

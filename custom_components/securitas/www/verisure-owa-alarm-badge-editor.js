@@ -9,8 +9,8 @@ import {
   DEPRECATION_DOCS_URL,
   GESTURE_KEYS,
   migrateCompactAlarmConfig,
-} from "./verisure-owa-alarm-shared.js?v=af7fabdf-5.13.0";
-import { hassLanguage } from "./verisure-owa-arm-exception.js?v=c274630d-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=c0c492da-5.13.0";
+import { hassLanguage } from "./verisure-owa-arm-exception.js?v=bb3c388b-5.13.0";
 
 const DEFAULT_CONFIG = {
   show_name: false,

@@ -425,16 +425,8 @@ async def async_setup_entry(
         {},
         "async_force_arm_cancel",
     )
-    # Frontend-only: auto-force fires this for an arm it intends to force
-    # through (the deprecated card before arming; More Info and the Tile once
-    # arming starts), so the transient "force-arm required?" prompt
-    # is suppressed and the "force-armed" confirmation is sent instead.
-    platform.async_register_entity_service(
-        "suppress_arm_exception_prompt",
-        {},
-        "suppress_arm_exception_prompt",
-    )
     # verisure_owa.refresh_alarm (the v5+ supersession of the deprecated
-    # VerisureRefreshButton) is registered globally in __init__.py via
-    # register_v5_entity_services — it dispatches to this platform's
-    # entities' async_manual_refresh method.
+    # VerisureRefreshButton) and verisure_owa.set_auto_force_arm are registered
+    # globally in __init__.py via register_v5_entity_services — they dispatch
+    # to this platform's entities' async_manual_refresh /
+    # async_set_auto_force_arm methods.

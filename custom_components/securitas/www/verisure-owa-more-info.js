@@ -2,20 +2,18 @@
 //
 // Home Assistant continues to own alarm modes, PIN handling, state display,
 // accessibility and responsive layout. This wrapper composes the native
-// control with the shared arming-exception element and a per-device
-// auto-force-arm tick box, shared with the Tile feature, that force-arms past
-// open sensors for arms started from this dialog's own mode buttons.
+// control with the shared arming-exception element and the server-side
+// auto-force-arm toggle, shared with the Tile feature and synced across all
+// screens, voice commands, and automations.
 
-import { AutoForceTickBox } from "./verisure-owa-arm-exception.js?v=c274630d-5.13.0";
+import { AutoForceTickBox } from "./verisure-owa-arm-exception.js?v=bb3c388b-5.13.0";
 
 class VerisureOwaMoreInfo extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
 
-    this._autoForce = new AutoForceTickBox("ha-state-control-alarm_control_panel-modes", {
-      onChange: () => this._syncAutoForce(),
-    });
+    this._autoForce = new AutoForceTickBox();
 
     const style = document.createElement("style");
     style.textContent = `
@@ -53,14 +51,9 @@ class VerisureOwaMoreInfo extends HTMLElement {
   }
 
   connectedCallback() {
-    this._autoForce.connect(this._nativeControl);
     this._forwardNativeProperties();
     this._syncAutoForce();
     this._updateForceExtension();
-  }
-
-  disconnectedCallback() {
-    this._autoForce.disconnect();
   }
 
   set hass(hass) {
@@ -120,9 +113,9 @@ class VerisureOwaMoreInfo extends HTMLElement {
     this._nativeControl.data = this._data;
   }
 
-  // ── Auto-force-arm (per-device) ──────────────────────────────────────────
+  // ── Auto-force-arm (server-side) ─────────────────────────────────────────
   _resolvedStateObj() {
-    const entityId = this._autoForce.entityId;
+    const entityId = this._stateObj?.entity_id || this._autoForce.entityId;
     return (entityId && this._hass?.states?.[entityId]) || this._stateObj || null;
   }
 

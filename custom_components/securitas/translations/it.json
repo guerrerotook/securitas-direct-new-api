@@ -112,7 +112,7 @@
                             "auto_force_arm": "Mostra una casella di attivazione forzata automatica nei controlli dell'allarme"
                         },
                         "data_description": {
-                            "auto_force_arm": "Quando abilitata, la finestra di dettaglio dell'allarme e una scheda Mosaico (Tile) con le Modalità di allarme e la funzione Verisure OWA Open Sensors (e la scheda dell'allarme deprecata) mostrano una casella che attiva forzatamente l'allarme in automatico ignorando porte/finestre aperte, invece di attendere la conferma. Agisce solo su un'attivazione avviata dai pulsanti accanto. La scelta viene ricordata per dispositivo nel browser. Lascia disattivato se la tua centrale non supporta l'attivazione forzata."
+                            "auto_force_arm": "Quando abilitata, la finestra di dettaglio dell'allarme, una scheda Mosaico (Tile) con le Modalità di allarme e la funzione Verisure OWA Open Sensors, e la scheda dell'allarme deprecata mostrano un selettore lato server per l'attivazione forzata automatica (controllabile anche via verisure_owa.set_auto_force_arm). Quando è attivo, le attivazioni bloccate da dashboard, voce o automazioni riprovano automaticamente con forzatura superando gli avvisi forzabili (sensori aperti, batteria scarica, supervisione) e inviano una conferma con ciò che è stato ignorato. Lascia disattivato se la tua centrale non supporta l'attivazione forzata."
                         }
                     },
                     "subpanels": {
@@ -185,7 +185,7 @@
                             "auto_force_arm": "Mostra una casella di attivazione forzata automatica nei controlli dell'allarme"
                         },
                         "data_description": {
-                            "auto_force_arm": "Quando abilitata, la finestra di dettaglio dell'allarme e una scheda Mosaico (Tile) con le Modalità di allarme e la funzione Verisure OWA Open Sensors (e la scheda dell'allarme deprecata) mostrano una casella che attiva forzatamente l'allarme in automatico ignorando porte/finestre aperte, invece di attendere la conferma. Agisce solo su un'attivazione avviata dai pulsanti accanto. La scelta viene ricordata per dispositivo nel browser. Lascia disattivato se la tua centrale non supporta l'attivazione forzata."
+                            "auto_force_arm": "Quando abilitata, la finestra di dettaglio dell'allarme, una scheda Mosaico (Tile) con le Modalità di allarme e la funzione Verisure OWA Open Sensors, e la scheda dell'allarme deprecata mostrano un selettore lato server per l'attivazione forzata automatica (controllabile anche via verisure_owa.set_auto_force_arm). Quando è attivo, le attivazioni bloccate da dashboard, voce o automazioni riprovano automaticamente con forzatura superando gli avvisi forzabili (sensori aperti, batteria scarica, supervisione) e inviano una conferma con ciò che è stato ignorato. Lascia disattivato se la tua centrale non supporta l'attivazione forzata."
                         }
                     },
                     "subpanels": {

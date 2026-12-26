@@ -22,11 +22,7 @@
  */
 
 import { createTextField, escHtml, resolveEntityName } from "./verisure-owa-card-utils.js?v=40267799-5.13.0";
-import {
-  autoForceActive,
-  readAutoForce,
-  writeAutoForce,
-} from "./verisure-owa-arm-exception.js?v=c274630d-5.13.0";
+import { notifyActionFailure } from "./verisure-owa-arm-exception.js?v=bb3c388b-5.13.0";
 import {
   _t,
   STATE_CFG,
@@ -47,7 +43,7 @@ import {
   deprecationNoticeDismissed,
   dismissDeprecationNotice,
   reportDeprecatedElement,
-} from "./verisure-owa-alarm-shared.js?v=af7fabdf-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=c0c492da-5.13.0";
 
 // Re-export the public helper API so existing imports of these names from
 // this module keep working.
@@ -57,7 +53,7 @@ export {
   ARM_ACTIONS,
   defaultArmState,
   alarmEntitySuggestion,
-} from "./verisure-owa-alarm-shared.js?v=af7fabdf-5.13.0";
+} from "./verisure-owa-alarm-shared.js?v=c0c492da-5.13.0";
 
 // The lightweight chip/badge are defined in verisure-owa-alarm-chip.js, which
 // the integration registers as a SEPARATE Lovelace resource so the
@@ -74,14 +70,6 @@ class VerisureOwaAlarmCard extends HTMLElement {
     this._pendingAction = null; // { service, label }
     this._pin = "";
     this._gestureCleanup = null;
-    // Per-device auto-force-arm tick box (loaded from localStorage in
-    // setConfig). `_pendingAutoForce` is armed only by a card-initiated arm,
-    // so a stale/foreign force-arm context never triggers an auto-force.
-    // `_autoForceArming` tracks that the arm reached the panel (state went to
-    // arming/pending) so the intent is dropped once it resolves.
-    this._autoForceArm = false;
-    this._pendingAutoForce = false;
-    this._autoForceArming = false;
     this._onDeprecationDismissed = () => {
       if (this._deprecationDismissed) return;
       this._deprecationDismissed = true;
@@ -110,87 +98,11 @@ class VerisureOwaAlarmCard extends HTMLElement {
     this._pin = "";
     this._uiState = "normal";
     this._pendingAction = null;
-    // Drop any armed auto-force intent — the card that initiated the arm is
-    // going away, so it must not act on a force context after re-mount.
-    this._pendingAutoForce = false;
-    this._autoForceArming = false;
-  }
-
-  // ── Auto-force-arm (per-device) ──────────────────────────────────────────────
-  // Storage and the capability gate live in the shared arm-exception module so
-  // this card and the native More Info dialog can never drift apart on the
-  // key: the tick is remembered per device and shared between the two.
-  _readAutoForce() {
-    return readAutoForce(this._config?.entity);
-  }
-
-  _writeAutoForce(on) {
-    writeAutoForce(this._config?.entity, on);
-  }
-
-  _autoForceActive() {
-    return autoForceActive(this._hass?.states?.[this._config?.entity], this._autoForceArm);
-  }
-
-  // When this dispatch will auto-force, ask the backend to skip the transient
-  // "force-arm required?" prompt for the arm we are about to send — the
-  // follow-up "force-armed" confirmation tells the user what happened instead.
-  // Fired before the arm so the backend sees it when the exception lands.
-  _suppressArmPrompt(entity) {
-    if (!this._pendingAutoForce) return;
-    this._hass.callService("verisure_owa", "suppress_arm_exception_prompt", {
-      entity_id: entity,
-    });
-  }
-
-  // Drop the auto-force intent if the arm never reaches the panel — the
-  // service call rejects (invalid PIN raises ServiceValidationError, a network
-  // error rejects) before any state transition, so nothing else would clear it
-  // and a later, unrelated force-arm context could otherwise auto-force.
-  _clearAutoForceOnReject(promise) {
-    Promise.resolve(promise).catch(() => {
-      this._pendingAutoForce = false;
-      this._autoForceArming = false;
-    });
-  }
-
-  // Called on every hass update. When this card's own arm hit a forceable
-  // exception, force-arm automatically instead of waiting for the user.
-  _maybeAutoForceArm(stateObj) {
-    if (!this._pendingAutoForce || !stateObj) return;
-    if (stateObj.attributes.force_arm_available === true) {
-      this._pendingAutoForce = false;
-      this._autoForceArming = false;
-      // Re-check the authoritative gate at fire time: if the option was turned
-      // off (or the tick cleared) after the arm was dispatched, don't force.
-      if (this._autoForceActive()) {
-        this._hass.callService("verisure_owa", "force_arm", {
-          entity_id: this._config.entity,
-        });
-      }
-      return;
-    }
-    const s = stateObj.state;
-    if (s === "arming" || s === "pending") {
-      // The arm reached the panel and is in flight — wait for it to resolve.
-      this._autoForceArming = true;
-      return;
-    }
-    // Any settled state with no forceable exception means the arm resolved:
-    // armed OK, or a non-forceable rejection that bounced back to disarmed.
-    // Drop the intent so a later, unrelated force context can't trigger it.
-    // The `disarmed` guard covers the first tick after the click, before the
-    // panel has moved to `arming` — keep waiting until we've seen it in flight.
-    if (s !== "disarmed" || this._autoForceArming) {
-      this._pendingAutoForce = false;
-      this._autoForceArming = false;
-    }
   }
 
   setConfig(config) {
     if (!config.entity) throw new Error("Please define an entity");
     this._config = config;
-    this._autoForceArm = this._readAutoForce();
     this._lastKey = null; // force re-render so color changes apply immediately
     // Memoize the `states` fingerprint so the per-tick `set hass` doesn't
     // re-allocate it for every unrelated entity update.
@@ -213,9 +125,6 @@ class VerisureOwaAlarmCard extends HTMLElement {
     }
     // Only re-render if the relevant entity state/attributes changed
     const stateObj = hass.states[this._config.entity];
-    // Act on a pending auto-force intent before the render short-circuit, so a
-    // freshly-appeared force-arm context is handled even on the same tick.
-    this._maybeAutoForceArm(stateObj);
     const name = stateObj ? this._resolveName(stateObj) : "";
     const detailsKey = Array.isArray(stateObj?.attributes?.arm_exception_details)
       ? stateObj.attributes.arm_exception_details
@@ -223,7 +132,7 @@ class VerisureOwaAlarmCard extends HTMLElement {
           .join(";")
       : "";
     const stateKey = stateObj
-      ? `${stateObj.state}|${stateObj.attributes.arm_exception_active}|${stateObj.attributes.force_arm_available}|${(stateObj.attributes.arm_exceptions||[]).join(",")}|${detailsKey}|${stateObj.attributes.supported_features}|${stateObj.attributes.code_format}|${stateObj.attributes.code_arm_required}|${stateObj.attributes.waf_blocked}|${stateObj.attributes.refresh_failed}|${stateObj.attributes.auto_force_arm_enabled}|states:${this._statesFP || "*"}`
+      ? `${stateObj.state}|${stateObj.attributes.arm_exception_active}|${stateObj.attributes.force_arm_available}|${(stateObj.attributes.arm_exceptions||[]).join(",")}|${detailsKey}|${stateObj.attributes.supported_features}|${stateObj.attributes.code_format}|${stateObj.attributes.code_arm_required}|${stateObj.attributes.waf_blocked}|${stateObj.attributes.refresh_failed}|${stateObj.attributes.auto_force_arm_enabled}|${stateObj.attributes.auto_force_arm_active}|states:${this._statesFP || "*"}`
       : "missing";
     const newKey = `${stateKey}|${name}`;
     if (newKey !== this._lastKey) {
@@ -287,9 +196,10 @@ class VerisureOwaAlarmCard extends HTMLElement {
     const armExceptionActive = attrs.arm_exception_active === true || forceArmAvailable;
     const wafBlocked        = attrs.waf_blocked === true;
     const refreshFailed     = attrs.refresh_failed === true;
-    // Capability gate set by the integration options; only then is the
-    // per-device auto-force-arm tick box offered.
+    // Gate set by integration options; when enabled, show the shared
+    // server-side auto-force-arm toggle.
     const autoForceEnabled  = attrs.auto_force_arm_enabled === true;
+    const autoForceActive   = attrs.auto_force_arm_active === true;
 
     const codeFormat      = attrs.code_format || null;        // "number" | "text" | null
     const codeArmRequired = attrs.code_arm_required === true; // need code to arm?
@@ -368,7 +278,7 @@ class VerisureOwaAlarmCard extends HTMLElement {
             </div>
             ${canArm && autoForceEnabled ? `
               <label class="auto-force-toggle">
-                <input type="checkbox" class="auto-force-checkbox" ${this._autoForceArm ? "checked" : ""}>
+                <input type="checkbox" class="auto-force-checkbox" ${autoForceActive ? "checked" : ""}>
                 <span>${_t(lang, "auto_force_arm")}</span>
               </label>` : ""}` : ""}
 
@@ -466,12 +376,26 @@ class VerisureOwaAlarmCard extends HTMLElement {
       });
     });
 
-    // Auto-force-arm tick box — remembered per device, never re-renders here.
+    // Server-side auto-force-arm toggle shared across screens, voice, and automations.
     const autoForceCb = this.shadowRoot.querySelector(".auto-force-checkbox");
     if (autoForceCb) {
       autoForceCb.addEventListener("change", () => {
-        this._autoForceArm = autoForceCb.checked;
-        this._writeAutoForce(this._autoForceArm);
+        const prev = stateObj?.attributes?.auto_force_arm_active === true;
+        const next = autoForceCb.checked === true;
+        autoForceCb.disabled = true;
+        Promise.resolve(
+          this._hass.callService("verisure_owa", "set_auto_force_arm", {
+            entity_id: entity,
+            enabled: next,
+          }),
+        )
+          .catch((error) => {
+            autoForceCb.checked = prev;
+            notifyActionFailure(this._hass, this, error);
+          })
+          .finally(() => {
+            autoForceCb.disabled = false;
+          });
       });
     }
 
@@ -539,7 +463,7 @@ class VerisureOwaAlarmCard extends HTMLElement {
       if (hasCode) {
         this._startPinEntry({ service: "alarm_disarm", labelKey: "disarm" });
       } else {
-        this._hass.callService("alarm_control_panel", "alarm_disarm", { entity_id: entity });
+        this._callAlarmService("alarm_disarm", { entity_id: entity });
       }
       return;
     }
@@ -550,32 +474,26 @@ class VerisureOwaAlarmCard extends HTMLElement {
       if (hasCode && codeArmRequired) {
         this._startPinEntry({ service: armDef.service, labelKey: armDef.labelKey });
       } else {
-        // Arm the auto-force intent as this card dispatches the arm, so a
-        // resulting forceable exception is handled without the user.
-        this._pendingAutoForce = this._autoForceActive();
-        this._autoForceArming = false;
-        this._suppressArmPrompt(entity);
-        this._clearAutoForceOnReject(
-          this._hass.callService("alarm_control_panel", armDef.service, { entity_id: entity }),
-        );
+        this._callAlarmService(armDef.service, { entity_id: entity });
       }
     }
   }
 
+  _callAlarmService(service, data) {
+    // Home Assistant's callService already shows its own error toast before
+    // rejecting (notifyOnError defaults to true); swallow the rejection here
+    // to avoid unhandled rejections and a duplicate generic notification.
+    Promise.resolve(
+      this._hass.callService("alarm_control_panel", service, data),
+    ).catch(() => {});
+  }
+
   _submitPin(entity) {
     if (!this._pendingAction || !this._pin) return;
-    // Only arm the auto-force intent for arm commands, never for disarm.
-    const isArm = this._pendingAction.service.startsWith("alarm_arm_");
-    if (isArm) {
-      this._pendingAutoForce = this._autoForceActive();
-      this._autoForceArming = false;
-      this._suppressArmPrompt(entity);
-    }
-    const result = this._hass.callService("alarm_control_panel", this._pendingAction.service, {
+    this._callAlarmService(this._pendingAction.service, {
       entity_id: entity,
       code: this._pin,
     });
-    if (isArm) this._clearAutoForceOnReject(result);
     this._resetUI();
     this._render();
   }

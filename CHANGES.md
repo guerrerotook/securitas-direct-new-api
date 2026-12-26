@@ -4,6 +4,10 @@ Most recent at the top.  For changes prior to v5, see [the GitHub release notes]
 
 ## v5.13.0
 
+### Changed
+
+- **Auto-force-arm now runs on the server and covers all forceable sensor exceptions**: when the auto-force-arm option is enabled in settings, the tick box in More Info, the Tile card, and the deprecated alarm card now controls a persisted server-side state (`auto_force_arm_active`, also controllable via `verisure_owa.set_auto_force_arm`) synced across every screen, voice assistant, and automation. Blocked arms retry once automatically past open sensors, low battery, and supervision warnings, and send a confirmation notification listing every bypassed device and reason. The browser-side arm tracker and `suppress_arm_exception_prompt` service have been removed. If you had already ticked the auto-force-arm box before upgrading, you will need to tick it again — the previous per-browser setting isn't carried over.
+
 ### Fixed
 
 - **Non-open arming exceptions were mislabelled as open sensors and duplicated** ([#670](https://github.com/guerrerotook/securitas-direct-new-api/issues/670)): devices reporting low battery (`status: "2"`) or supervision (`status: "4"`) — such as QR photodetectors reporting both together — are now grouped once per device with their localized reason labels in notifications and the alarm controls, instead of showing duplicate names and asking you to "close" them. Activity log event type `5801` (*Error conectando principal total*) and exception status `"4"` (`supervision`) are also mapped.

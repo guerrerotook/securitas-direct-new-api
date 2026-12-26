@@ -120,5 +120,5 @@ export function autoForceCheckbox(host) {
 export function autoForceCalls(callService) {
   return callService.mock.calls
     .map((call) => call[1])
-    .filter((service) => ["suppress_arm_exception_prompt", "force_arm"].includes(service));
+    .filter((service) => ["set_auto_force_arm", "force_arm"].includes(service));
 }

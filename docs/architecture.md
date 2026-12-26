@@ -532,12 +532,23 @@ The recorded code becomes unconfirmed (`mark_confirmed_provisional()`) after a c
    a. Persistent notification: lists each open sensor by name, explains how to force-arm
    b. Mobile notification (if notify_group configured): short message with
       Force Arm / Cancel action buttons
-   c. Exception: if an auto-force asked for the prompt to be held back (and
-      the panel allows forcing), a and b are NOT sent now. Instead
-      _schedule_suppressed_prompt_fallback() sends them 15 s later, unless
-      the force has resolved by then (_wipe_force_arm_state() and entity
-      removal cancel the timer), and only if force_arm_notifications is
-      still enabled when it fires
+   c. Server-side auto-force-arm: if CONF_AUTO_FORCE_ARM and
+      auto_force_arm_active are both enabled, allow_forcing is True, and no
+      disarm/partial_disarm is waiting on InstallationOperation
+      (has_disarm_waiters is False) or newer arm on this same panel
+      (press == _arm_presses), set_arm_state() retries once inside the same
+      operation lock with the exception's reference_id and suid (a sibling
+      panel's queued arm waits its turn). On success (or unconfirmed timeout),
+      it fires verisure_owa_arming_exception with auto_forced=True and
+      allow_forcing=False (no _force_context stored), the built-in handler
+      skips auto_forced events, and _notify_force_armed() sends the
+      confirmation (or unconfirmed wording on timeout) when
+      force_arm_notifications is enabled. Forced HTTP 400/404 rejections do
+      not blacklist the plain command in unsupported_commands. If the forced
+      retry fails with VerisureOwaError (or HomeAssistantError), _force_context
+      and the blocking event are restored from the first exception and the
+      activity entry carries its sensors; if it times out,
+      ARMED_WITH_EXCEPTIONS records the bypassed sensors.
 5. If an earlier command of this arm was answered (_last_arm_result), show
    that answer and request a coordinator refresh so the other panels catch
    up; otherwise the state reverts to _last_state
@@ -1314,7 +1325,7 @@ Paths are relative to `custom_components/securitas/`.
 | `discovery.py` | Background discovery of cameras and locks |
 | `config_flow.py` | Config flow (setup + 2FA + reauth/Reconfigure + installation picker) and options flow (settings + mappings) |
 | `card_resources.py` | Helpers that add and remove the cards' Lovelace resources, and the `verisure_owa/deprecated_element` websocket command |
-| `alarm_control_panel/__init__.py` | Platform setup and the alarm entity services (`force_arm`, `force_arm_cancel`, `suppress_arm_exception_prompt`) |
+| `alarm_control_panel/__init__.py` | Platform setup and the alarm entity services (`force_arm`, `force_arm_cancel`; `refresh_alarm` and `set_auto_force_arm` are registered under `verisure_owa.*` in `__init__.py`) |
 | `alarm_control_panel/_base.py` | `BaseVerisureOwaAlarmPanel` -- coordinator integration, arm/disarm, force-arm context, arming-exception notifications, PIN validation |
 | `alarm_control_panel/_panels.py` | The combined panel and the per-axis Interior, Perimeter and Annex sub-panels |
 | `sensor.py` | Sentinel temperature, humidity and air-quality sensors, and the activity log sensor |
