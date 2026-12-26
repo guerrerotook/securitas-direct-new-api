@@ -1269,26 +1269,41 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         else:
             self._attr_extra_state_attributes.pop("refresh_failed", None)
 
+    @property
+    def _operation_unconfirmed_notification_id(self) -> str:
+        """Per-installation id for the accepted-but-unconfirmed notification."""
+        return f"{DOMAIN}.operation_unconfirmed_{self.installation.number}"
+
     def _set_state_provisional(self, provisional: bool) -> None:
         """Flag the entity state as provisional (accepted-but-unconfirmed).
 
-        Clearing the flag also dismisses the unconfirmed notification, so the
-        notification ID lives in one place — mirrors ``_set_waf_blocked``.
+        Clearing the flag also dismisses the unconfirmed notification (both
+        persistent and mobile, if configured), so the notification ID lives
+        in one place — mirrors ``_set_waf_blocked``.
         """
         if provisional:
             self._attr_extra_state_attributes["state_provisional"] = True
         elif self._attr_extra_state_attributes.pop("state_provisional", None):
+            notification_id = self._operation_unconfirmed_notification_id
             self.hass.async_create_task(
                 self.hass.services.async_call(
                     domain="persistent_notification",
                     service="dismiss",
-                    service_data={
-                        "notification_id": (
-                            f"{DOMAIN}.operation_unconfirmed_{self.installation.number}"
-                        ),
-                    },
+                    service_data={"notification_id": notification_id},
                 )
             )
+            notify_group = self._config.get(CONF_NOTIFY_GROUP)
+            if notify_group:
+                self.hass.async_create_task(
+                    self.hass.services.async_call(
+                        domain="notify",
+                        service=notify_group,
+                        service_data={
+                            "message": "clear_notification",
+                            "data": {"tag": notification_id},
+                        },
+                    )
+                )
 
     def _reconcile_provisional(self) -> None:
         """Clear the provisional flag once an authoritative status is applied.
@@ -1333,7 +1348,12 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         )
 
     async def _handle_operation_timeout(
-        self, err: OperationTimeoutError, *, verb: str, target: AlarmState
+        self,
+        err: OperationTimeoutError,
+        *,
+        verb: str,
+        target: AlarmState,
+        notify: bool = True,
     ) -> None:
         """Handle an accepted-but-unconfirmed arm/disarm (poll timed out, #508).
 
@@ -1362,7 +1382,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             self.installation.number,
             err.log_detail(),
         )
-        self._notify_operation_unconfirmed(f"{verb}_unconfirmed")
+        if notify:
+            self._notify_operation_unconfirmed(f"{verb}_unconfirmed")
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
@@ -1540,6 +1561,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # transition that can raise OperationTimeoutError.
         target: AlarmState | None = None
         first_exc: ArmingExceptionError | None = None
+        pre_force_result: OperationStatus | None = self._last_arm_result
         armed_with_exceptions = bool(force_arming_remote_id)
         effective_bypassed = bypassed_exceptions
         auto_forced = False
@@ -1573,6 +1595,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                             [e.get("alias") for e in exc.exceptions],
                         )
                         first_exc = exc
+                        pre_force_result = self._last_arm_result
                         armed_with_exceptions = True
                         effective_bypassed = list(exc.exceptions)
                         auto_forced = True
@@ -1636,10 +1659,16 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             if auto_forced and first_exc is not None:
                 self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
             if auto_forced and self._notifications_enabled:
-                self._notify_force_armed(effective_bypassed or [], unconfirmed=True)
+                self._notify_force_armed(effective_bypassed or [])
         except OperationTimeoutError as err:
             assert target is not None  # set before the transition that raised
-            await self._handle_operation_timeout(err, verb="arm", target=target)
+            send_unconfirmed_force_notify = auto_forced and self._notifications_enabled
+            await self._handle_operation_timeout(
+                err,
+                verb="arm",
+                target=target,
+                notify=not send_unconfirmed_force_notify,
+            )
             if armed_with_exceptions:
                 timeout_excs = (
                     [_to_activity_exception(e) for e in effective_bypassed]
@@ -1656,12 +1685,34 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 )
             if auto_forced and first_exc is not None:
                 self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
-            if auto_forced and self._notifications_enabled:
+            if send_unconfirmed_force_notify:
                 self._notify_force_armed(effective_bypassed or [], unconfirmed=True)
         except ArmingExceptionError as exc:
-            self._set_force_context(exc, mode)
+            # If a forced sub-command already succeeded before a later command
+            # hit another exception (e.g. ARM1 forced past Window, then PERI1
+            # blocked by Garden), keep the already-bypassed sensors visible in
+            # the context, event, and activity entry.
+            reported_exc = exc
+            if (
+                armed_with_exceptions
+                and effective_bypassed
+                and self._last_arm_result is not pre_force_result
+                and self._last_arm_result is not None
+                and self._last_arm_result.protom_response
+            ):
+                merged = [
+                    *effective_bypassed,
+                    *[e for e in exc.exceptions if e not in effective_bypassed],
+                ]
+                reported_exc = ArmingExceptionError(
+                    exc.reference_id,
+                    exc.suid,
+                    merged,
+                    allow_forcing=exc.allow_forcing,
+                )
+            self._set_force_context(reported_exc, mode)
             answered = self._show_last_arm_result()
-            self._fire_arming_exception_event(exc, mode)
+            self._fire_arming_exception_event(reported_exc, mode)
             self.async_write_ha_state()
             if answered:
                 await self.coordinator.async_request_refresh()
@@ -1674,7 +1725,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 category=ActivityCategory.ARMING_FAILED,
                 alias="Arming failed",
                 context=user_context,
-                exceptions=[_to_activity_exception(e) for e in exc.exceptions],
+                exceptions=[_to_activity_exception(e) for e in reported_exc.exceptions],
             )
         except VerisureOwaError as err:
             if first_exc is not None:
@@ -1961,13 +2012,18 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             "{sensor_list}", short_details
         )
 
+        notification_id = (
+            self._operation_unconfirmed_notification_id
+            if unconfirmed
+            else self._force_armed_notification_id
+        )
         await self.hass.services.async_call(
             domain="persistent_notification",
             service="create",
             service_data={
                 "title": title,
                 "message": persistent_message,
-                "notification_id": self._force_armed_notification_id,
+                "notification_id": notification_id,
             },
         )
 
@@ -1979,7 +2035,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 service_data={
                     "title": title,
                     "message": mobile_message,
-                    "data": {"tag": self._force_armed_notification_id},
+                    "data": {"tag": notification_id},
                 },
             )
 
