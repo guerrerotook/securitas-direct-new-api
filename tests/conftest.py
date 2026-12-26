@@ -514,6 +514,10 @@ def make_securitas_hub_mock(**overrides) -> MagicMock:
     # An instance attribute, so spec=VerisureHub omits it.
     hub.last_login_refusal = None
     hub.client.get_supported_commands = MagicMock(return_value=frozenset())
+    # Synchronous on the real client: an AsyncMock call would leave a coroutine
+    # nobody awaits.
+    hub.client.set_read_only = MagicMock()
+    hub.client.release_read_only = MagicMock()
     hub.country = "ES"
     hub.lang = "es"
     hub.config = {}

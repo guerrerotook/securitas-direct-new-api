@@ -95,8 +95,10 @@ from .const import (
     CONF_ENABLE_PERIMETER_PANEL,
     CONF_KEEP_PASSWORD,
     CONF_LOCK_AUTOMATIONS,
+    CONF_READ_ONLY,
     CONF_REFRESH_TOKEN,
     DEFAULT_ENABLE_ACTIVITY_POLLING,
+    DEFAULT_READ_ONLY,
     LOCK_CIRCUITS,
     PANEL_OPTION_KEYS,
 )
@@ -414,6 +416,10 @@ def _build_settings_schema(
                     default=defaults.get(
                         CONF_LOCK_CODE_REQUIRED, DEFAULT_LOCK_CODE_REQUIRED
                     ),
+                ): bool,
+                vol.Optional(
+                    CONF_READ_ONLY,
+                    default=defaults.get(CONF_READ_ONLY, DEFAULT_READ_ONLY),
                 ): bool,
             }
         ),
@@ -1625,6 +1631,7 @@ class VerisureOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_ENABLE_ACTIVITY_POLLING: self._get(
                     CONF_ENABLE_ACTIVITY_POLLING, DEFAULT_ENABLE_ACTIVITY_POLLING
                 ),
+                CONF_READ_ONLY: self._get(CONF_READ_ONLY, DEFAULT_READ_ONLY),
             },
             notify_options,
             use_suggested=True,

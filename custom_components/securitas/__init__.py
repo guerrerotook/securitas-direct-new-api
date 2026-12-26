@@ -116,6 +116,7 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     CONF_MAP_VACATION,
     CONF_NOTIFY_GROUP,
     CONF_OPERATION_POLL_TIMEOUT,
+    CONF_READ_ONLY,
     CONF_REFRESH_TOKEN,
     CONF_UNSUPPORTED_COMMANDS,
     COUNTRY_CODES,
@@ -128,6 +129,7 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     DEFAULT_FORCE_ARM_NOTIFICATIONS,
     DEFAULT_LOCK_CODE_REQUIRED,
     DEFAULT_OPERATION_POLL_TIMEOUT,
+    DEFAULT_READ_ONLY,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MORE_INFO_BASE_URL,
@@ -622,6 +624,7 @@ def _build_config_dict(entry: ConfigEntry) -> tuple[dict[str, Any], bool]:
     config[CONF_ENABLE_ACTIVITY_POLLING] = _opt(
         CONF_ENABLE_ACTIVITY_POLLING, DEFAULT_ENABLE_ACTIVITY_POLLING
     )
+    config[CONF_READ_ONLY] = bool(_opt(CONF_READ_ONLY, DEFAULT_READ_ONLY))
     config = add_device_information(config)
 
     # Read mapping config (options override data)
@@ -1837,6 +1840,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         lock_coord: LockCoordinator | None = None
         activity_coord: ActivityCoordinator | None = None
 
+        # Read-only mode is held per installation on the shared client, for
+        # as long as any entry asks for it, so a second entry for the same
+        # installation cannot lift it. Drop any hold this entry still has
+        # first: a setup that failed after taking one is never unloaded. An
+        # older entry without CONF_INSTALLATION covers every installation.
+        client.client.release_read_only(entry.entry_id)
+        if config[CONF_READ_ONLY]:
+            for device in devices:
+                client.client.set_read_only(
+                    device.installation.number, True, owner=entry.entry_id
+                )
+
         # Use the first installation for shared coordinators.
         # (Each config entry is scoped to one installation via CONF_INSTALLATION.)
         if devices:
@@ -2255,6 +2270,9 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
             # A closing config flow lets go without this lock, so the session
             # may be gone by the time the lock is ours.
             if username in sessions:
+                sessions[username]["hub"].client.release_read_only(
+                    config_entry.entry_id
+                )
                 _release_shared_session(hass, sessions, username, config_entry)
 
     # Clean up per-entry data

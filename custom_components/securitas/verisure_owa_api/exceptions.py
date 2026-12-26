@@ -148,6 +148,17 @@ class ImageCaptureError(VerisureOwaError):
     """Raised when a camera image capture request fails."""
 
 
+class ReadOnlyModeError(VerisureOwaError):
+    """Raised when a read-only client is asked to send a non-read operation.
+
+    Raised before the request reaches the transport: nothing is sent.
+    """
+
+    def __init__(self, operation: str) -> None:
+        self.operation = operation
+        super().__init__(f"Refused in read-only mode: {operation}")
+
+
 class UnexpectedStateError(VerisureOwaError):
     """Raised when the API returns an unrecognised protocol code."""
 

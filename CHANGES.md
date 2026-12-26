@@ -4,6 +4,10 @@ Most recent at the top.  For changes prior to v5, see [the GitHub release notes]
 
 ## v5.13.0
 
+### Added
+
+- **Read-only mode** ([#677](https://github.com/guerrerotook/securitas-direct-new-api/issues/677)): a new option, **Read-only mode**, lets Home Assistant follow your alarm without being able to act on it. With it on, the integration never arms, disarms, locks, unlocks or takes pictures for that installation, whatever asks it to, from dashboards, automations, scripts or voice assistants: the alarm panels offer no arm modes, so Home Assistant refuses to arm them, and disarming, locking, unlocking and taking pictures fail with a *read-only mode* error. The alarm state, the activity log and the `verisure_owa_activity` events keep working, so arming and disarming can still trigger your automations. It is off by default, so nothing changes unless you turn it on. See [Read-only mode](README.md#read-only-mode).
+
 ### Fixed
 
 - **Non-open arming exceptions were mislabelled as open sensors and duplicated** ([#670](https://github.com/guerrerotook/securitas-direct-new-api/issues/670)): devices reporting low battery (`status: "2"`) or supervision (`status: "4"`) — such as QR photodetectors reporting both together — are now grouped once per device with their localized reason labels in notifications and the alarm controls, instead of showing duplicate names and asking you to "close" them. Activity log event type `5801` (*Error conectando principal total*) and exception status `"4"` (`supervision`) are also mapped.

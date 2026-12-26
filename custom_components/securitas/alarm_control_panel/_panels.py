@@ -111,9 +111,15 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
         reset, or an unconfirmed answer), every requested circuit is disarmed
         unconditionally rather than skipped, which would leave the door
         unlocked over an armed alarm (#550).
+
+        In read-only mode it sends nothing and returns False: the caller may
+        be a lock in another entry for the same installation, which finds
+        this panel through ``main_panel_for()``.
         """
         if not circuits:
             return None
+        if self._read_only:
+            return False
         try:
             await self._wait_until_idle()
         except HomeAssistantError:
@@ -411,6 +417,8 @@ class InteriorVerisureOwaAlarmPanel(_AxisSubPanelMixin, BaseVerisureOwaAlarmPane
         the rejection set is hydrated from persisted state on setup so a
         mode disabled once stays disabled across HA restarts.
         """
+        if self._read_only:
+            return AlarmControlPanelEntityFeature(0)
         features = AlarmControlPanelEntityFeature(0)
         if self._resolver.can_reach_interior(InteriorMode.DAY):
             features |= AlarmControlPanelEntityFeature.ARM_HOME
@@ -481,6 +489,8 @@ class PerimeterVerisureOwaAlarmPanel(_AxisSubPanelMixin, BaseVerisureOwaAlarmPan
         sub-panel button unreachable — drop ``ARM_AWAY`` rather than keep
         showing a button that will fail.
         """
+        if self._read_only:
+            return AlarmControlPanelEntityFeature(0)
         if self._resolver.can_reach_perimeter(PerimeterMode.ON):
             return AlarmControlPanelEntityFeature.ARM_AWAY
         return AlarmControlPanelEntityFeature(0)
@@ -539,6 +549,8 @@ class AnnexVerisureOwaAlarmPanel(_AxisSubPanelMixin, BaseVerisureOwaAlarmPanel):
         unsupported. Mirrors the Perimeter sub-panel: annex is binary and
         ``ARMANNEX1`` is the only arm-annex wire command, so a panel
         rejection makes the button unreachable."""
+        if self._read_only:
+            return AlarmControlPanelEntityFeature(0)
         if self._resolver.can_reach_annex(AnnexMode.ON):
             return AlarmControlPanelEntityFeature.ARM_AWAY
         return AlarmControlPanelEntityFeature(0)

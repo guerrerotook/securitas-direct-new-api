@@ -66,6 +66,7 @@ from custom_components.securitas.const import (
     CONF_ENABLE_INTERIOR_PANEL,
     CONF_ENABLE_PERIMETER_PANEL,
     CONF_KEEP_PASSWORD,
+    CONF_READ_ONLY,
     CONF_REFRESH_TOKEN,
     PANEL_OPTION_KEYS,
 )
@@ -1184,6 +1185,59 @@ async def test_options_enabling_activity_polling_persists(hass):
     )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"]["enable_activity_polling"] is True
+
+
+async def test_options_init_form_includes_read_only_toggle(hass):
+    """The PIN section exposes the read-only mode toggle."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=make_config_entry_data(),
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    assert CONF_READ_ONLY in _section_inner_keys(result["data_schema"], "pin")
+
+
+async def test_options_enabling_read_only_persists(hass):
+    """Enabling the toggle writes read_only=True to options."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=make_config_entry_data(),
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    user_input = _fill_optional_sections(
+        result,
+        {
+            "pin": {CONF_CODE: "", CONF_READ_ONLY: True},
+            "notifications": {},
+            "activity": {},
+            CONF_ADVANCED: {
+                CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
+                CONF_DELAY_CHECK_OPERATION: float(DEFAULT_DELAY_CHECK_OPERATION),
+            },
+        },
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["step_id"] == "mappings"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_MAP_HOME: STD_DEFAULTS[CONF_MAP_HOME],
+            CONF_MAP_AWAY: STD_DEFAULTS[CONF_MAP_AWAY],
+            CONF_MAP_NIGHT: STD_DEFAULTS[CONF_MAP_NIGHT],
+        },
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_READ_ONLY] is True
 
 
 async def test_options_init_form_includes_auto_force_arm_toggle(hass):

@@ -105,6 +105,10 @@ PANEL_OPTION_KEYS: tuple[str, ...] = (
 # every _DEFAULT_ACTIVITY_INTERVAL, which also keeps verisure_owa_activity event
 # automations firing even with no card open.
 CONF_ENABLE_ACTIVITY_POLLING = "enable_activity_polling"
+# Read-only mode: the integration reports the alarm state but cannot arm,
+# disarm, lock or take pictures. Enforced at the API client (an allowlist of
+# read operations), and reflected in the entities.
+CONF_READ_ONLY = "read_only"
 # Persisted list of API command strings (e.g. "ARMNIGHT1") the panel has
 # already rejected at runtime. Hydrated into the CommandResolver on setup
 # so a sub-panel mode disabled by a 400 response stays disabled across
@@ -115,6 +119,7 @@ CONF_UNSUPPORTED_COMMANDS = "unsupported_commands"
 DEFAULT_SCAN_INTERVAL = 120
 DEFAULT_CODE_ARM_REQUIRED = False
 DEFAULT_ENABLE_ACTIVITY_POLLING = False
+DEFAULT_READ_ONLY = False
 DEFAULT_FORCE_ARM_NOTIFICATIONS = True
 DEFAULT_AUTO_FORCE_ARM = False
 DEFAULT_DELAY_CHECK_OPERATION = 2
