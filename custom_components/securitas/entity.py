@@ -11,6 +11,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 
 from . import DOMAIN
+from .const import READ_ONLY_MODE_ERROR
 from .verisure_owa_api.models import CameraDevice, Installation
 
 if TYPE_CHECKING:
@@ -70,7 +71,7 @@ def read_only_error(entity_id: str | None) -> ServiceValidationError:
     """The error an entity raises for an action refused in read-only mode."""
     return ServiceValidationError(
         translation_domain=DOMAIN,
-        translation_key="read_only_mode",
+        translation_key=READ_ONLY_MODE_ERROR,
         translation_placeholders={"entity_id": entity_id or ""},
     )
 

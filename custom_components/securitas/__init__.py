@@ -61,6 +61,7 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
+    ServiceValidationError,
 )
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -136,6 +137,7 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     MORE_INFO_MODULE_URL,
     PANEL_OPTION_KEYS,
     PLATFORMS,
+    READ_ONLY_MODE_ERROR,
     SENTINEL_SERVICE_NAMES,
     SIGNAL_CAMERA_STATE,
 )
@@ -1469,6 +1471,9 @@ def _register_verisure_owa_entity_service(
     value of it, the first in sorted order runs the method and all of them get
     the call's context. Set it when several entities front the same physical
     thing and the method acts on that thing.
+
+    An entity of a read-only installation refusing the call does not stop the
+    others: every targeted entity runs, then the first refusal is raised.
     """
     if hass.services.has_service(ALIAS_DOMAIN, service_name):
         return
@@ -1483,6 +1488,7 @@ def _register_verisure_owa_entity_service(
         entity_ids = await _async_extract_service_entity_ids(call)
         method_kwargs = remove_entity_service_fields(call)
         responses: dict[str, Any] = {}
+        read_only_refusal: ServiceValidationError | None = None
         groups: dict[Any, list[tuple[str, Any]]] = {}
         for eid in sorted(entity_ids):
             entity = component.get_entity(eid)
@@ -1504,9 +1510,21 @@ def _register_verisure_owa_entity_service(
             for _, entity in group:
                 entity.async_set_context(call.context)
             eid, entity = group[0]
-            result = await getattr(entity, method_name)(**method_kwargs)
+            try:
+                result = await getattr(entity, method_name)(**method_kwargs)
+            except ServiceValidationError as err:
+                if not (
+                    err.translation_domain == DOMAIN
+                    and err.translation_key == READ_ONLY_MODE_ERROR
+                ):
+                    raise
+                if read_only_refusal is None:
+                    read_only_refusal = err
+                continue
             if supports_response == SupportsResponse.ONLY:
                 responses[eid] = result
+        if read_only_refusal is not None:
+            raise read_only_refusal
         return responses if supports_response == SupportsResponse.ONLY else None
 
     hass.services.async_register(

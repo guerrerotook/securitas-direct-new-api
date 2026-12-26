@@ -27,6 +27,7 @@ from custom_components.securitas.alarm_control_panel import (
     PerimeterVerisureOwaAlarmPanel,
 )
 from custom_components.securitas.camera import VerisureCamera
+from custom_components.securitas.config_flow import FlowHandler
 from custom_components.securitas.const import CONF_INSTALLATION, CONF_READ_ONLY
 from custom_components.securitas.coordinators import CameraCoordinator, CameraData
 from custom_components.securitas.verisure_owa_api import Installation
@@ -298,13 +299,18 @@ class TestTwoEntriesForOneInstallation:
 
         async def _setup(name: str, *, read_only: bool) -> MockConfigEntry:
             queue_standard_setup(mock_server, numinst=self.NUMINST)
+            # As the config flow creates it: the option in data, no options
+            # yet. Options would make the update listener resync and reload
+            # the entry when setup saves the refresh token.
             data = make_config_entry_data(delay_check_operation=0)
             data[CONF_INSTALLATION] = self.NUMINST
+            data[CONF_READ_ONLY] = read_only
             entry = MockConfigEntry(
                 domain=DOMAIN,
                 data=data,
-                options={CONF_READ_ONLY: read_only},
                 unique_id=name,
+                version=FlowHandler.VERSION,
+                minor_version=FlowHandler.MINOR_VERSION,
             )
             entry.add_to_hass(hass)
             with (
@@ -324,6 +330,8 @@ class TestTwoEntriesForOneInstallation:
 
         yield _setup
 
+        # Run anything setup scheduled, such as a reload, while the test owns it.
+        await hass.async_block_till_done()
         for entry in reversed(loaded):
             entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id) or {}
             for key in (

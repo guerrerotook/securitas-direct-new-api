@@ -173,7 +173,7 @@ With it on, for that installation:
 - Cameras still show the latest pictures, but **Capture image** fails, and the deprecated **Capture** button is not created.
 - The alarm state, the activity log, the activity `event` entity and the `verisure_owa_activity` events work as usual, so automations triggered by arming and disarming keep working.
 
-The integration enforces this where it talks to Verisure, not only in the entities: for a read-only installation it sends Verisure only requests that read, so nothing in Home Assistant can arm or disarm it, whatever asks. If two entries are set up for the same installation, it stays read-only while either of them has the option on.
+The integration enforces this where it talks to Verisure, not only in the entities: for a read-only installation it sends Verisure only requests that read, so nothing that goes through this entry can arm or disarm it, whatever asks. The option applies to the entry it is set on. Another entry for the same installation, such as one that signs in with a different Verisure login, has its own switch, so turn it on there too.
 
 Read-only mode limits Home Assistant, not your Verisure account. The integration still keeps a sign-in to your account, which could arm or disarm outside Home Assistant, so keep your Home Assistant backups private as before. Anyone who can change the integration's options can also turn read-only mode off.
 

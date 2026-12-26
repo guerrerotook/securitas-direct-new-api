@@ -24,7 +24,11 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import Context
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    ServiceValidationError,
+)
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -3867,6 +3871,22 @@ class TestRefreshAlarmTargets:
         assert entities[ids[0]].calls == [{}]
         assert entities[ids[1]].calls == []
 
+    async def test_an_error_other_than_read_only_ends_the_call(self, hass):
+        """Only a read-only refusal is held back until every entity has run."""
+        area_id, ids, entities = _setup_two_entities_in_an_area(
+            hass, "alarm_control_panel"
+        )
+        other_error = ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="invalid_code"
+        )
+        entities[ids[0]].async_manual_refresh = AsyncMock(side_effect=other_error)
+
+        with pytest.raises(ServiceValidationError) as err:
+            await self._call(hass, {"area_id": area_id})
+
+        assert err.value is other_error
+        assert entities[ids[1]].calls == []
+
     async def test_area_target_reaches_every_entity_in_the_area(self, hass):
         area_id, ids, entities = _setup_two_entities_in_an_area(
             hass, "alarm_control_panel"
@@ -4041,7 +4061,14 @@ class TestCaptureImageOncePerCamera:
         )
 
     async def _add_camera(
-        self, hass, hub, entry, number: str = "1", zone_id: str = "QR10"
+        self,
+        hass,
+        hub,
+        entry,
+        number: str = "1",
+        zone_id: str = "QR10",
+        *,
+        read_only: bool = False,
     ) -> tuple[VerisureCamera, VerisureCameraFull]:
         """Add a real camera's two entities, as one device under its installation."""
         dr.async_get(hass).async_get_or_create(
@@ -4061,8 +4088,12 @@ class TestCaptureImageOncePerCamera:
         coordinator.config_entry = entry
         coordinator.last_update_success = True
         coordinator.async_add_listener = MagicMock(return_value=MagicMock())
-        thumbnail = VerisureCamera(coordinator, hub, installation, camera_device)
-        full_image = VerisureCameraFull(coordinator, hub, installation, camera_device)
+        thumbnail = VerisureCamera(
+            coordinator, hub, installation, camera_device, read_only=read_only
+        )
+        full_image = VerisureCameraFull(
+            coordinator, hub, installation, camera_device, read_only=read_only
+        )
         platform = self._platform(hass, DOMAIN)
         platform.config_entry = entry
         await platform.async_add_entities([thumbnail, full_image])
@@ -4118,6 +4149,31 @@ class TestCaptureImageOncePerCamera:
             (call.args[0].number, call.args[1].zone_id)
             for call in hub.capture_image.await_args_list
         )
+
+    @pytest.mark.parametrize("read_only_number", ["1", "2"])
+    async def test_a_read_only_camera_does_not_stop_the_others(
+        self, hass, hub, entry, read_only_number
+    ):
+        """Every targeted camera runs; the read-only error is raised at the end.
+
+        Cameras run in entity-id order, so with "1" read-only the refusal comes
+        first and must not end the call before camera "2" captures.
+        """
+        normal_number = "2" if read_only_number == "1" else "1"
+        thumbnail_1, _ = await self._add_camera(
+            hass, hub, entry, "1", read_only=read_only_number == "1"
+        )
+        thumbnail_2, _ = await self._add_camera(
+            hass, hub, entry, "2", read_only=read_only_number == "2"
+        )
+
+        with pytest.raises(ServiceValidationError) as err:
+            await self._capture(
+                hass, {"entity_id": [thumbnail_1.entity_id, thumbnail_2.entity_id]}
+            )
+
+        assert err.value.translation_key == "read_only_mode"
+        assert self._captures(hub) == [(normal_number, "QR10")]
 
     async def test_thumbnail_entity_alone_captures_once(self, hass, hub, entry):
         thumbnail, _ = await self._add_camera(hass, hub, entry)

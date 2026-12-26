@@ -109,6 +109,8 @@ CONF_ENABLE_ACTIVITY_POLLING = "enable_activity_polling"
 # disarm, lock or take pictures. Enforced at the API client (an allowlist of
 # read operations), and reflected in the entities.
 CONF_READ_ONLY = "read_only"
+# Translation key of the error an action refused in read-only mode raises.
+READ_ONLY_MODE_ERROR = "read_only_mode"
 # Persisted list of API command strings (e.g. "ARMNIGHT1") the panel has
 # already rejected at runtime. Hydrated into the CommandResolver on setup
 # so a sub-panel mode disabled by a 400 response stays disabled across
