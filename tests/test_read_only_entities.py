@@ -18,9 +18,15 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelState,
 )
 from homeassistant.components.lock import LockEntityFeature
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from custom_components.securitas import DOMAIN, async_setup_entry, async_unload_entry
+from custom_components.securitas import (
+    DOMAIN,
+    _async_entry_unloaded,
+    async_remove_entry,
+    async_setup_entry,
+    async_unload_entry,
+)
 from custom_components.securitas.alarm_control_panel import (
     AnnexVerisureOwaAlarmPanel,
     InteriorVerisureOwaAlarmPanel,
@@ -32,6 +38,7 @@ from custom_components.securitas.const import CONF_INSTALLATION, CONF_READ_ONLY
 from custom_components.securitas.coordinators import CameraCoordinator, CameraData
 from custom_components.securitas.verisure_owa_api import Installation
 from custom_components.securitas.verisure_owa_api.const import STD_DEFAULTS
+from custom_components.securitas.verisure_owa_api.exceptions import ReadOnlyModeError
 from custom_components.securitas.verisure_owa_api.models import (
     CameraDevice,
     LockFeatures,
@@ -124,13 +131,34 @@ class TestAlarmServices:
         assert err.value.translation_key == "read_only_mode"
         alarm.client.arm_alarm.assert_not_called()
 
+    async def test_a_lock_unlocking_with_nothing_armed_gets_nothing_to_do(self):
+        """With the circuits known to be disarmed, there is nothing to refuse.
+
+        False would make every unlock warn "Auto-disarm failed".
+        """
+        alarm = make_alarm(config=_alarm_config(True))
+        alarm.coordinator.record_confirmed_proto_code("D")
+
+        assert await alarm.execute_partial_disarm(["interior"]) is None
+
+        alarm.client.disarm_alarm.assert_not_called()
+
+    async def test_a_lock_unlocking_with_the_circuit_armed_is_refused(self):
+        alarm = make_alarm(config=_alarm_config(True))
+        alarm.coordinator.record_confirmed_proto_code("T")
+
+        assert await alarm.execute_partial_disarm(["interior"]) is False
+
+        alarm.client.disarm_alarm.assert_not_called()
+
     async def test_a_lock_in_another_entry_cannot_disarm_it(self):
         """A lock's unlock-disarm reaches the panel through main_panel_for().
 
         With two entries for one installation, the lock may belong to the
         entry that is not read-only; the panel refuses it all the same. It
         reports a failed disarm (False), as the lock's callers expect, rather
-        than raising into the unlock running beside it.
+        than raising into the unlock running beside it. Here the alarm state
+        is not known yet, so the circuit may be armed.
         """
         alarm = make_alarm(config=_alarm_config(True))
         alarm._state = AlarmControlPanelState.ARMED_AWAY
@@ -249,6 +277,24 @@ class TestCamera:
         assert err.value.translation_key == "read_only_mode"
         camera._client.capture_image.assert_not_called()
 
+    async def test_a_capture_the_client_refuses_raises_the_read_only_error(self):
+        """Another entry may hold the installation read-only on the shared client.
+
+        The camera's own option is off, so the client refuses the capture.
+        Reporting success would let a script use an old picture as new.
+        """
+        camera = _camera(read_only=False)
+        camera._client.capture_image.side_effect = ReadOnlyModeError("RequestImages")
+
+        with (
+            patch("custom_components.securitas.camera.inject_ha_event") as inject,
+            pytest.raises(ServiceValidationError) as err,
+        ):
+            await camera.async_manual_capture()
+
+        assert err.value.translation_key == "read_only_mode"
+        inject.assert_not_called()
+
     async def test_discovery_adds_no_capture_button(self):
         """The capture button only triggers a capture: it has no use here."""
         from custom_components.securitas import _discover_cameras
@@ -297,7 +343,10 @@ class TestTwoEntriesForOneInstallation:
         """Set up entries through async_setup_entry; unload them afterwards."""
         loaded: list[MockConfigEntry] = []
 
-        async def _setup(name: str, *, read_only: bool) -> MockConfigEntry:
+        async def _setup(
+            name: str, *, read_only: bool, fail: bool = False
+        ) -> MockConfigEntry:
+            """Set up an entry; with ``fail``, setup fails after taking its holds."""
             queue_standard_setup(mock_server, numinst=self.NUMINST)
             # As the config flow creates it: the option in data, no options
             # yet. Options would make the update listener resync and reload
@@ -322,9 +371,14 @@ class TestTwoEntriesForOneInstallation:
                     "homeassistant.config_entries.ConfigEntries"
                     ".async_forward_entry_setups",
                     return_value=True,
+                    side_effect=HomeAssistantError("platform failed") if fail else None,
                 ),
             ):
-                assert await async_setup_entry(hass, entry) is True
+                if fail:
+                    with pytest.raises(HomeAssistantError):
+                        await async_setup_entry(hass, entry)
+                else:
+                    assert await async_setup_entry(hass, entry) is True
             loaded.append(entry)
             return entry
 
@@ -375,5 +429,27 @@ class TestTwoEntriesForOneInstallation:
             return_value=True,
         ):
             assert await async_unload_entry(hass, read_only) is True
+
+        assert client.read_only_installations == frozenset()
+
+    @pytest.mark.parametrize("cleanup", ["disable", "delete"])
+    async def test_a_failed_read_only_entry_lets_go_once_disabled_or_deleted(
+        self, hass, setup_entry, cleanup
+    ):
+        """A setup that fails after taking its hold is never unloaded.
+
+        Home Assistant then cleans it up through _async_entry_unloaded (when
+        it is disabled) or async_remove_entry (when it is deleted), which must
+        drop the hold, or the normal entry stays unable to act.
+        """
+        normal = await setup_entry("normal", read_only=False)
+        failed = await setup_entry("read-only", read_only=True, fail=True)
+        client = self._client(hass, normal)
+        assert client.read_only_installations == frozenset({self.NUMINST})
+
+        if cleanup == "disable":
+            await _async_entry_unloaded(hass, failed)
+        else:
+            await async_remove_entry(hass, failed)
 
         assert client.read_only_installations == frozenset()

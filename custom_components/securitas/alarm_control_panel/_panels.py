@@ -112,14 +112,14 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
         unconditionally rather than skipped, which would leave the door
         unlocked over an armed alarm (#550).
 
-        In read-only mode it sends nothing and returns False: the caller may
-        be a lock in another entry for the same installation, which finds
-        this panel through ``main_panel_for()``.
+        In read-only mode it sends nothing: it returns None when the known
+        state shows none of ``circuits`` armed, and False when one is armed or
+        the state is not known. The caller may be a lock in another entry for
+        the same installation, which finds this panel through
+        ``main_panel_for()``.
         """
         if not circuits:
             return None
-        if self._read_only:
-            return False
         try:
             await self._wait_until_idle()
         except HomeAssistantError:
@@ -134,6 +134,8 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
             if not circuits:
                 return None
             target = build_partial_disarm_target(current, circuits)
+        if self._read_only:
+            return False
         affected = [self, *self._affected_axis_subpanels(circuits)]
 
         # pylint: disable=protected-access

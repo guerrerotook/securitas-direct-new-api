@@ -18,7 +18,7 @@ from .coordinators import CameraCoordinator, CameraData
 from .entity import camera_device_info, read_only_error
 from .events import inject_ha_event
 from .verisure_owa_api import Installation
-from .verisure_owa_api.exceptions import VerisureOwaError
+from .verisure_owa_api.exceptions import ReadOnlyModeError, VerisureOwaError
 from .verisure_owa_api.models import ActivityCategory, CameraDevice
 
 _LOGGER = logging.getLogger(__name__)
@@ -183,6 +183,10 @@ class VerisureCamera(CoordinatorEntity[CameraCoordinator], Camera):
             _, thumbnail = await self._client.capture_image(
                 self._installation, self._camera_device
             )
+        except ReadOnlyModeError as err:
+            # Another entry holds the installation read-only on the shared
+            # client. Returning normally would pass an old picture off as new.
+            raise read_only_error(self.entity_id) from err
         except VerisureOwaError as err:
             _LOGGER.warning(
                 "Failed to capture image from %s: %s",

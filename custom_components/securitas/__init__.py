@@ -2044,8 +2044,13 @@ def _release_shared_session(
     hit the xSRefreshLogin 'fr' crash (issue #557) on its next restart. When
     only config flows hold it, detach the hub, so the next entry set up on it
     attaches itself.
+
+    The entry's read-only holds on the hub's client go with it, on every path
+    that lets go: an unload, and the clean-up of an entry whose setup failed
+    when it is disabled, deleted or moved to another account.
     """
     session = sessions[username]
+    session["hub"].client.release_read_only(leaving.entry_id)
     # An entry that never took a hold leaves the holders alone. Counting
     # the leaver out regardless would pop the session out from under a
     # co-tenant that is still using it.
@@ -2288,9 +2293,6 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
             # A closing config flow lets go without this lock, so the session
             # may be gone by the time the lock is ours.
             if username in sessions:
-                sessions[username]["hub"].client.release_read_only(
-                    config_entry.entry_id
-                )
                 _release_shared_session(hass, sessions, username, config_entry)
 
     # Clean up per-entry data
