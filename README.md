@@ -295,7 +295,7 @@ The custom alarm card (`verisure-owa-alarm-card`) surfaces the force-arm warning
 - **Dynamic arm buttons** — only the modes you've mapped are shown.
 - **PIN keypad** — appears automatically when you've configured a PIN. Numeric codes get a numeric keypad; alphanumeric codes get a text input. The keypad on arm only appears if you've enabled "Require PIN to arm".
 - **Force-arm UI** — when arming is blocked, the card shows the affected sensors with inline **Force Arm** / **Cancel** buttons.
-- **Auto-force-arm tick box** _(opt-in)_ — when [enabled in the settings](#settings), the card shows a tick box to force-arm past open sensors automatically. See [Auto-force-arm tick box](#auto-force-arm-tick-box).
+- **Auto-force-arm tick box** _(opt-in)_ — when [enabled in the settings](#settings), the card shows a tick box to force-arm past sensor exceptions automatically. See [Auto-force-arm tick box](#auto-force-arm-tick-box).
 - **Theme-aware** — works correctly in both light and dark mode.
 
 To add it, click **Add Card → Search for "Verisure OWA Alarm Card"** and pick your alarm panel entity.
@@ -597,6 +597,7 @@ Useful fields on `trigger.event.data`:
 | `verisure_user` | The Verisure account name that performed the action, if any. |
 | `injected` | `true` if this event came from a Home Assistant action (see below). |
 | `unconfirmed` | `true` when an injected command was accepted by the panel but timed out before confirmation (e.g. an unconfirmed forced arm). |
+| `auto_forced` | `true` when this injected `armed_with_exceptions` event was produced by server-side auto-force-arm. |
 
 #### "Who disarmed it?" example
 

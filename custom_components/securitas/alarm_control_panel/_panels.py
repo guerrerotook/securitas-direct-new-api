@@ -144,6 +144,7 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
                 result = await self._disarm_circuits_unconditional(set(circuits))
             for entity in affected:
                 entity.update_status_alarm(result)
+            self._clear_provisional_on_siblings()  # type: ignore[attr-defined]
             ok = True
         except (VerisureOwaError, HomeAssistantError) as err:
             # VerisureOwaError includes OperationTimeoutError (command accepted
@@ -320,7 +321,7 @@ class _AxisSubPanelMixin:
         # Reconcile any provisional (accepted-but-unconfirmed) arm/disarm.
         # The base _update_from_coordinator does this, but this override
         # replaces it — so call it here too or sub-panels never clear. (#508)
-        self._reconcile_provisional()  # type: ignore[attr-defined]
+        self._reconcile_provisional(proto_code)  # type: ignore[attr-defined]
         if proto_code not in PROTO_TO_ALARM_STATE:
             return
         joint = self.coordinator.alarm_state  # type: ignore[attr-defined]
@@ -341,6 +342,11 @@ class _AxisSubPanelMixin:
             self.coordinator.alarm_state,  # type: ignore[attr-defined]
         )
         self._state = self._extract_state(joint)  # type: ignore[attr-defined]
+
+    def _target_armed_in(self, target: AlarmState, reported: AlarmState) -> bool:
+        """Check whether this sub-panel's own axis reached ``target``."""
+        field, _off, _armed = _AXIS_FIELDS[self._AXIS]
+        return getattr(reported, field) == getattr(target, field)
 
     def _show_state_check_answer(self, status: OperationStatus) -> None:
         """Keep the display when the answer is a code we don't model, as a

@@ -122,8 +122,22 @@ class TestActivityLogEvent:
             "signal_type",
             "img",
             "injected",
+            "unconfirmed",
+            "auto_forced",
             "exceptions",
         }
+
+    def test_unconfirmed_and_auto_forced_propagated_to_attributes(self):
+        ev = _make_event(
+            "42",
+            category="armed_with_exceptions",
+            unconfirmed=True,
+            auto_forced=True,
+        )
+        entity = _entity(ActivityData(events=[ev], new_events=[ev]))
+        entity._handle_coordinator_update()
+        assert entity.state_attributes["unconfirmed"] is True
+        assert entity.state_attributes["auto_forced"] is True
 
 
 @pytest.mark.asyncio

@@ -2397,6 +2397,200 @@ class TestActivityCoordinator:
         assert by_id["859"].duplicate_of == "ha-disarmed"
 
     @pytest.mark.asyncio
+    async def test_auto_forced_arm_pairs_earlier_polled_arming_failed_echo(self):
+        """An auto-forced arm pairs both its armed echo and the earlier ARMING_FAILED echo."""
+        hass = _make_hass()
+        client = _make_client()
+        queue = _make_queue()
+        installation = _make_installation()
+
+        client.get_activity.return_value = []
+        coord = self._make_coordinator(hass, client, queue, installation)
+        await coord._async_update_data()  # baseline
+
+        # Slow 25 s retry: rejection was at 17:05:00, retry finished at 17:05:25.
+        coord.inject_event(
+            _make_event(
+                "ha-auto",
+                category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+                time="2026-05-21 17:05:25",
+                injected=True,
+                auto_forced=True,
+                rejection_time="2026-05-21 17:05:00",
+            )
+        )
+
+        armed_echo = _make_event(
+            "902",
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            time="2026-05-21 17:05:24",
+        )
+        failed_echo = _make_event(
+            "901",
+            category=ActivityCategory.ARMING_FAILED,
+            time="2026-05-21 17:05:02",
+        )
+        client.get_activity.return_value = [armed_echo, failed_echo]
+        result = await coord._async_update_data()
+
+        by_id = {e.id_signal: e for e in result.events}
+        assert by_id["902"].duplicate_of == "ha-auto"
+        assert by_id["901"].duplicate_of == "ha-auto"
+        assert result.new_events == []
+
+    @pytest.mark.asyncio
+    async def test_auto_forced_arm_timeout_unconfirmed_also_pairs_arming_failed_echo(
+        self,
+    ):
+        """Timed-out auto-forced arm also suppresses the panel's earlier ARMING_FAILED echo."""
+        hass = _make_hass()
+        client = _make_client()
+        queue = _make_queue()
+        installation = _make_installation()
+
+        client.get_activity.return_value = []
+        coord = self._make_coordinator(hass, client, queue, installation)
+        await coord._async_update_data()  # baseline
+
+        coord.inject_event(
+            _make_event(
+                "ha-auto",
+                category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+                time="2026-05-21 17:05:25",
+                injected=True,
+                unconfirmed=True,
+                auto_forced=True,
+                rejection_time="2026-05-21 17:05:00",
+            )
+        )
+        failed_echo = _make_event(
+            "901",
+            category=ActivityCategory.ARMING_FAILED,
+            time="2026-05-21 17:05:02",
+        )
+        client.get_activity.return_value = [failed_echo]
+        result = await coord._async_update_data()
+
+        by_id = {e.id_signal: e for e in result.events}
+        assert by_id["901"].duplicate_of == "ha-auto"
+        assert result.new_events == []
+
+    @pytest.mark.asyncio
+    async def test_auto_forced_arm_does_not_swallow_unrelated_arming_failed(self):
+        """A polled ARMING_FAILED outside the window around rejection_time is not suppressed."""
+        hass = _make_hass()
+        client = _make_client()
+        queue = _make_queue()
+        installation = _make_installation()
+
+        client.get_activity.return_value = []
+        coord = self._make_coordinator(hass, client, queue, installation)
+        await coord._async_update_data()  # baseline
+
+        coord.inject_event(
+            _make_event(
+                "ha-auto",
+                category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+                time="2026-05-21 17:05:25",
+                injected=True,
+                auto_forced=True,
+                rejection_time="2026-05-21 17:05:00",
+            )
+        )
+        unrelated_fail = _make_event(
+            "901",
+            category=ActivityCategory.ARMING_FAILED,
+            time="2026-05-21 17:04:30",
+        )
+        client.get_activity.return_value = [unrelated_fail]
+        result = await coord._async_update_data()
+
+        by_id = {e.id_signal: e for e in result.events}
+        assert by_id["901"].duplicate_of is None
+        assert any(e.id_signal == "901" for e in result.new_events)
+
+    @pytest.mark.asyncio
+    async def test_manual_armed_with_exceptions_does_not_pair_arming_failed(self):
+        """Manual force-arm (auto_forced=False) does not suppress a polled ARMING_FAILED."""
+        hass = _make_hass()
+        client = _make_client()
+        queue = _make_queue()
+        installation = _make_installation()
+
+        client.get_activity.return_value = []
+        coord = self._make_coordinator(hass, client, queue, installation)
+        await coord._async_update_data()  # baseline
+
+        coord.inject_event(
+            _make_event(
+                "ha-manual",
+                category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+                time="2026-05-21 17:05:10",
+                injected=True,
+                auto_forced=False,
+            )
+        )
+        failed_echo = _make_event(
+            "901",
+            category=ActivityCategory.ARMING_FAILED,
+            time="2026-05-21 17:05:08",
+        )
+        client.get_activity.return_value = [failed_echo]
+        result = await coord._async_update_data()
+
+        by_id = {e.id_signal: e for e in result.events}
+        assert by_id["901"].duplicate_of is None
+
+    @pytest.mark.asyncio
+    async def test_explicit_injected_arming_failed_claims_own_echo_before_auto_forced(
+        self,
+    ):
+        """Same-category pairing runs before auto-forced ARMING_FAILED pairing."""
+        hass = _make_hass()
+        client = _make_client()
+        queue = _make_queue()
+        installation = _make_installation()
+
+        client.get_activity.return_value = []
+        coord = self._make_coordinator(hass, client, queue, installation)
+        await coord._async_update_data()  # baseline
+
+        coord.inject_event(
+            _make_event(
+                "ha-fail",
+                category=ActivityCategory.ARMING_FAILED,
+                time="2026-05-21 17:05:00",
+                injected=True,
+            )
+        )
+        coord.inject_event(
+            _make_event(
+                "ha-auto",
+                category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+                time="2026-05-21 17:05:12",
+                injected=True,
+                auto_forced=True,
+                rejection_time="2026-05-21 17:05:08",
+            )
+        )
+        fail_1 = _make_event(
+            "900",
+            category=ActivityCategory.ARMING_FAILED,
+            time="2026-05-21 17:05:01",
+        )
+        fail_2 = _make_event(
+            "901",
+            category=ActivityCategory.ARMING_FAILED,
+            time="2026-05-21 17:05:09",
+        )
+        client.get_activity.return_value = [fail_1, fail_2]
+        result = await coord._async_update_data()
+
+        by_id = {e.id_signal: e for e in result.events}
+        assert by_id["900"].duplicate_of == "ha-fail"
+        assert by_id["901"].duplicate_of == "ha-auto"
+
+    @pytest.mark.asyncio
     async def test_third_refresh_flags_only_unseen_ids(self):
         """Seen ids accumulate across polls — events from earlier polls aren't re-fired."""
         hass = _make_hass()

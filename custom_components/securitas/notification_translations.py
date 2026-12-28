@@ -153,6 +153,14 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Force-arm not confirmed, bypassing sensor exception(s): {sensor_list}."
             ),
         },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarm not armed",
+            "message": (
+                "The forced arm command was not confirmed and the panel reports the "
+                "alarm is **not armed**. Please try arming again."
+            ),
+            "mobile_message": "Forced arm did not complete. The alarm is not armed.",
+        },
         "migration_complete": {
             "title": "Verisure OWA upgrade complete",
             "message": (
@@ -306,6 +314,16 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
             ),
             "mobile_message": (
                 "Armado a la fuerza sin confirmar, ignorando avisos: {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarma no armada",
+            "message": (
+                "El comando de armado a la fuerza no se confirmó y el panel indica "
+                "que la alarma **no está armada**. Por favor, intenta armar de nuevo."
+            ),
+            "mobile_message": (
+                "El armado a la fuerza no se completó. La alarma no está armada."
             ),
         },
         "migration_complete": {
@@ -472,6 +490,16 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "{sensor_list}."
             ),
         },
+        "force_arm_not_armed": {
+            "title": "Verisure : Alarme non armée",
+            "message": (
+                "La commande d'armement forcé n'a pas été confirmée et la centrale "
+                "indique que l'alarme **n'est pas armée**. Veuillez réessayer."
+            ),
+            "mobile_message": (
+                "L'armement forcé n'a pas abouti. L'alarme n'est pas armée."
+            ),
+        },
         "migration_complete": {
             "title": "Mise à niveau vers Verisure OWA terminée",
             "message": (
@@ -633,6 +661,16 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Attivazione forzata non confermata, escludendo avvisi: {sensor_list}."
             ),
         },
+        "force_arm_not_armed": {
+            "title": "Verisure: Allarme non attivato",
+            "message": (
+                "Il comando di attivazione forzata non è stato confermato e la "
+                "centrale segnala che l'allarme **non è attivato**. Riprova ad attivarlo."
+            ),
+            "mobile_message": (
+                "L'attivazione forzata non è andata a buon fine. L'allarme non è attivato."
+            ),
+        },
         "migration_complete": {
             "title": "Aggiornamento a Verisure OWA completato",
             "message": (
@@ -788,6 +826,16 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
             ),
             "mobile_message": (
                 "Armar à força não confirmado, ignorando exceções: {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarme não armado",
+            "message": (
+                "O comando para armar à força não foi confirmado e o painel indica "
+                "que o alarme **não está armado**. Tente armar novamente."
+            ),
+            "mobile_message": (
+                "O comando para armar à força não foi concluído. O alarme não está armado."
             ),
         },
         "migration_complete": {
@@ -950,6 +998,16 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Armar à força não confirmado, desconsiderando exceções: {sensor_list}."
             ),
         },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarme não armado",
+            "message": (
+                "O comando para armar à força não foi confirmado e o painel indica "
+                "que o alarme **não está armado**. Tente armar novamente."
+            ),
+            "mobile_message": (
+                "O comando para armar à força não foi concluído. O alarme não está armado."
+            ),
+        },
         "migration_complete": {
             "title": "Atualização para Verisure OWA concluída",
             "message": (
@@ -1100,6 +1158,16 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
             ),
             "mobile_message": (
                 "Armat forçat no confirmat, ignorant avisos: {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarma no armada",
+            "message": (
+                "L'ordre d'armat forçat no s'ha confirmat i el panell indica que "
+                "l'alarma **no està armada**. Si us plau, torna a provar a armar."
+            ),
+            "mobile_message": (
+                "L'armat forçat no s'ha completat. L'alarma no està armada."
             ),
         },
         "migration_complete": {

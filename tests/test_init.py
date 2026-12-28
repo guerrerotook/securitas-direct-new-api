@@ -3878,6 +3878,44 @@ class TestV5EntityServicePermissions:
         assert entities[ids[0]].calls == []
         assert entities[ids[1]].calls == []
 
+    async def test_area_target_ignores_unauthorized_entities_in_other_domains(
+        self, hass
+    ):
+        from homeassistant.auth.permissions import PolicyPermissions
+        from homeassistant.core import Context
+
+        area_id, ids, entities = _setup_two_entities_in_an_area(
+            hass, "alarm_control_panel"
+        )
+        registry = er.async_get(hass)
+        lock_entry = registry.async_get_or_create("lock", "securitas", "front_door")
+        registry.async_update_entity(lock_entry.entity_id, area_id=area_id)
+        hass.states.async_set(lock_entry.entity_id, "locked")
+
+        user = await hass.auth.async_create_user("alarm-only-user")
+        user.permissions = PolicyPermissions(
+            {
+                "entities": {
+                    "entity_ids": {
+                        ids[0]: True,
+                        ids[1]: True,
+                        lock_entry.entity_id: False,
+                    }
+                }
+            },
+            perm_lookup=None,  # type: ignore[arg-type]
+        )
+        await hass.services.async_call(
+            "verisure_owa",
+            "set_auto_force_arm",
+            {"enabled": True},
+            target={"area_id": area_id},
+            context=Context(user_id=user.id),
+            blocking=True,
+        )
+        assert entities[ids[0]].calls == [{"enabled": True}]
+        assert entities[ids[1]].calls == [{"enabled": True}]
+
 
 class TestFetchActivityImageTargets:
     """A service with real fields keeps them, whatever the target."""

@@ -379,23 +379,24 @@ class VerisureOwaAlarmCard extends HTMLElement {
     // Server-side auto-force-arm toggle shared across screens, voice, and automations.
     const autoForceCb = this.shadowRoot.querySelector(".auto-force-checkbox");
     if (autoForceCb) {
-      autoForceCb.addEventListener("change", () => {
+      autoForceCb.addEventListener("change", async () => {
         const prev = stateObj?.attributes?.auto_force_arm_active === true;
         const next = autoForceCb.checked === true;
         autoForceCb.disabled = true;
-        Promise.resolve(
-          this._hass.callService("verisure_owa", "set_auto_force_arm", {
+        try {
+          if (!this._hass?.callService) {
+            throw new Error("Home Assistant service unavailable");
+          }
+          await this._hass.callService("verisure_owa", "set_auto_force_arm", {
             entity_id: entity,
             enabled: next,
-          }),
-        )
-          .catch((error) => {
-            autoForceCb.checked = prev;
-            notifyActionFailure(this._hass, this, error);
-          })
-          .finally(() => {
-            autoForceCb.disabled = false;
           });
+        } catch (error) {
+          autoForceCb.checked = prev;
+          notifyActionFailure(this._hass, this, error);
+        } finally {
+          autoForceCb.disabled = false;
+        }
       });
     }
 

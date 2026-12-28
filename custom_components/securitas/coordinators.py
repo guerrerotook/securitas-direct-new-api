@@ -42,6 +42,7 @@ from .verisure_owa_api.exceptions import (
     is_genuine_auth_failure,
 )
 from .verisure_owa_api.models import (
+    ActivityCategory,
     ActivityEvent,
     AirQuality,
     CameraDevice,
@@ -1037,15 +1038,40 @@ class ActivityCoordinator(DataUpdateCoordinator[ActivityData]):
         self._seen_ids = seen
 
     @staticmethod
+    def _find_best_echo(
+        polled_times: list[tuple[ActivityEvent, datetime | None]],
+        claimed: set[int],
+        category: ActivityCategory,
+        ref_time: datetime,
+    ) -> ActivityEvent | None:
+        """Find the nearest unclaimed polled entry of ``category`` within the match window."""
+        best: ActivityEvent | None = None
+        best_delta: timedelta | None = None
+        for cand, cand_time in polled_times:
+            if cand_time is None or id(cand) in claimed or cand.category != category:
+                continue
+            delta = abs(cand_time - ref_time)
+            if delta <= _HA_ECHO_MATCH_WINDOW and (
+                best_delta is None or delta < best_delta
+            ):
+                best, best_delta = cand, delta
+        return best
+
+    @staticmethod
     def _mark_ha_echoes(
         injected: list[ActivityEvent], polled: list[ActivityEvent]
     ) -> None:
         """Tag polled echoes of HA actions in place via ``duplicate_of``.
 
-        Pairs each injected HA event to at most one polled entry of the same
-        category whose timestamp is within ``_HA_ECHO_MATCH_WINDOW`` (greedy,
-        nearest-in-time first), so two HA actions and their two echoes don't
-        cross-match. Only injectable categories are considered.
+        Pass 1 pairs each injected HA event to at most one polled entry of the
+        same category whose timestamp is within ``_HA_ECHO_MATCH_WINDOW``
+        (greedy, nearest-in-time first), so two HA actions and their two echoes
+        don't cross-match.
+
+        Pass 2 folds the panel's earlier ``ARMING_FAILED`` rejection echo
+        (5801/5802) under an auto-forced ``ARMED_WITH_EXCEPTIONS`` event,
+        matching against ``rejection_time`` (falling back to ``inj.time``) so
+        even slow retries (>15s) don't emit a misleading failure event.
         """
         injected_times = [
             (inj, _parse_panel_time(inj.time))
@@ -1058,20 +1084,24 @@ class ActivityCoordinator(DataUpdateCoordinator[ActivityData]):
         for inj, inj_time in injected_times:
             if inj_time is None:
                 continue
-            best: ActivityEvent | None = None
-            best_delta: timedelta | None = None
-            for cand, cand_time in polled_times:
-                if (
-                    cand_time is None
-                    or id(cand) in claimed
-                    or cand.category != inj.category
-                ):
-                    continue
-                delta = abs(cand_time - inj_time)
-                if delta <= _HA_ECHO_MATCH_WINDOW and (
-                    best_delta is None or delta < best_delta
-                ):
-                    best, best_delta = cand, delta
+            best = ActivityCoordinator._find_best_echo(
+                polled_times, claimed, inj.category, inj_time
+            )
+            if best is not None:
+                best.duplicate_of = inj.id_signal
+                claimed.add(id(best))
+        for inj, inj_time in injected_times:
+            if not (
+                inj.auto_forced
+                and inj.category == ActivityCategory.ARMED_WITH_EXCEPTIONS
+            ):
+                continue
+            ref_time = _parse_panel_time(inj.rejection_time) or inj_time
+            if ref_time is None:
+                continue
+            best = ActivityCoordinator._find_best_echo(
+                polled_times, claimed, ActivityCategory.ARMING_FAILED, ref_time
+            )
             if best is not None:
                 best.duplicate_of = inj.id_signal
                 claimed.add(id(best))

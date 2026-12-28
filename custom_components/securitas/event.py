@@ -53,6 +53,8 @@ def _event_attributes(event: ActivityEvent) -> dict[str, Any]:
         "signal_type": event.signal_type,
         "img": event.img,
         "injected": event.injected,
+        "unconfirmed": event.unconfirmed,
+        "auto_forced": event.auto_forced,
         "exceptions": (
             [exc.model_dump() for exc in event.exceptions] if event.exceptions else []
         ),

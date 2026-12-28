@@ -212,4 +212,30 @@ describe("card arm dispatch delegates auto-force to the server", () => {
     expect(callService).toHaveBeenCalledOnce();
     expect(notified).not.toHaveBeenCalled();
   });
+
+  it("recovers checkbox state if callService throws synchronously", async () => {
+    const callService = vi.fn(() => {
+      throw new Error("boom");
+    });
+    const card = mountAlarmCard({
+      hass: makeHass({
+        callService,
+        states: {
+          [ENTITY]: disarmed({ autoForceArmActive: false }),
+        },
+      }),
+    });
+    const notified = vi.fn();
+    card.addEventListener("hass-notification", notified);
+
+    const checkbox = card.shadowRoot.querySelector(".auto-force-checkbox");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(checkbox.disabled).toBe(false);
+    expect(checkbox.checked).toBe(false);
+    expect(notified).toHaveBeenCalledOnce();
+  });
 });

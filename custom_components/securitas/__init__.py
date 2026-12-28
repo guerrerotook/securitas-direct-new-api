@@ -1484,6 +1484,9 @@ def _register_verisure_owa_entity_service(
         responses: dict[str, Any] = {}
         groups: dict[Any, list[tuple[str, Any]]] = {}
         for eid in sorted(entity_ids):
+            entity = component.get_entity(eid)
+            if entity is None or getattr(entity, method_name, None) is None:
+                continue
             if user is not None and not user.permissions.check_entity(
                 eid, POLICY_CONTROL
             ):
@@ -1492,9 +1495,6 @@ def _register_verisure_owa_entity_service(
                     entity_id=eid,
                     permission=POLICY_CONTROL,
                 )
-            entity = component.get_entity(eid)
-            if entity is None or getattr(entity, method_name, None) is None:
-                continue
             key = eid if once_per is None else getattr(entity, once_per)
             groups.setdefault(key, []).append((eid, entity))
         for group in groups.values():
