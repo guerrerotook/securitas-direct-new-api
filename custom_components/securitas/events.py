@@ -124,6 +124,7 @@ def make_synthetic_event(
     exceptions: list[ActivityException] | None = None,
     id_signal: str | None = None,
     signal_type: str | int | None = None,
+    unconfirmed: bool = False,
 ) -> ActivityEvent:
     """Build a HA-side ActivityEvent for injection into the coordinator.
 
@@ -165,6 +166,7 @@ def make_synthetic_event(
         exceptions=exceptions,
         img=img_flag,
         injected=True,
+        unconfirmed=unconfirmed,
     )
 
 
@@ -198,6 +200,7 @@ async def inject_ha_event(
     exceptions: list[ActivityException] | None = None,
     id_signal: str | None = None,
     signal_type: str | int | None = None,
+    unconfirmed: bool = False,
 ) -> None:
     """Inject a HA-side event into the activity timeline for `installation`.
 
@@ -222,6 +225,7 @@ async def inject_ha_event(
         exceptions=exceptions,
         id_signal=id_signal,
         signal_type=signal_type,
+        unconfirmed=unconfirmed,
     )
     coord.inject_event(event)
 

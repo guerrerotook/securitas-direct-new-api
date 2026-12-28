@@ -314,6 +314,19 @@ class TestMakeSyntheticEvent:
         )
         assert ev.injected is True
         assert ev.model_dump()["injected"] is True
+        assert ev.unconfirmed is False
+        assert ev.model_dump()["unconfirmed"] is False
+
+    def test_synthetic_event_unconfirmed_flag(self):
+        """Unconfirmed synthetic events expose unconfirmed=True in model_dump."""
+        ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            verisure_user="x",
+            unconfirmed=True,
+        )
+        assert ev.unconfirmed is True
+        assert ev.model_dump()["unconfirmed"] is True
 
     def test_image_request_with_real_id_signal_sets_img_flag(self):
         """An injected IMAGE_REQUEST with a real server id_signal must set

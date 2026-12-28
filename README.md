@@ -596,6 +596,7 @@ Useful fields on `trigger.event.data`:
 | `alias` | The panel's own description, in your panel's language. |
 | `verisure_user` | The Verisure account name that performed the action, if any. |
 | `injected` | `true` if this event came from a Home Assistant action (see below). |
+| `unconfirmed` | `true` when an injected command was accepted by the panel but timed out before confirmation (e.g. an unconfirmed forced arm). |
 
 #### "Who disarmed it?" example
 
@@ -685,6 +686,7 @@ The tick box controls a server-side setting (`auto_force_arm_active`, persisted 
 | `zones` | Open zone names, e.g. `["Kitchen window", "Bedroom sensor"]`. |
 | `allow_forcing` | Whether this panel permits force-arming past the listed sensors (`false` when `auto_forced` is `true`, since the integration already forced the arm). |
 | `auto_forced` | `true` when server-side auto-force-arm already retried and forced this arm automatically; omitted otherwise. No force-arm context is stored when `auto_forced` is `true`, so calling `verisure_owa.force_arm` is a no-op. |
+| `unconfirmed` | `true` when an auto-forced retry was accepted by the panel but timed out before confirmation; omitted otherwise. |
 | `details.installation` | The Verisure installation number. |
 | `details.exceptions` | Full exception list from the API (`status`, `deviceType`, `alias`, where `status` is `"0"` open, `"2"` low battery, `"4"` supervision). |
 

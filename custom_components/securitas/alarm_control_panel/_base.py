@@ -415,6 +415,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._force_context: dict[str, Any] | None = None
         self._force_arm_expiry_unsub: Callable[[], None] | None = None
         self._last_handled_event_id: str | None = None
+        self._unconfirmed_mobile_notified: bool = False
 
     @property
     def _auto_force_is_active(self) -> bool:
@@ -1000,11 +1001,12 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 if err.http_status == 409:
                     raise  # Server busy — don't try alternatives
                 if err.http_status in (400, 404):
-                    if force_params:
-                        # Rejecting a forced command must not blacklist the plain
-                        # command in unsupported_commands; surface as
+                    if force_params and not command.startswith("D"):
+                        # Rejecting a forced arm command must not blacklist the
+                        # plain command in unsupported_commands; surface as
                         # VerisureOwaError so set_arm_state keeps the original
-                        # exception details.
+                        # exception details. Disarm steps never carry force
+                        # params on the wire, so keep their 400/404 fallback.
                         raise
                     # The Verisure OWA API uses two HTTP statuses for
                     # "this command is not in the panel's enum":
@@ -1292,8 +1294,10 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     service_data={"notification_id": notification_id},
                 )
             )
+            clear_mobile = self._unconfirmed_mobile_notified
+            self._unconfirmed_mobile_notified = False
             notify_group = self._config.get(CONF_NOTIFY_GROUP)
-            if notify_group:
+            if clear_mobile and notify_group:
                 self.hass.async_create_task(
                     self.hass.services.async_call(
                         domain="notify",
@@ -1536,7 +1540,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # press takes a number: an ignored repeat must not cancel an arm waiting on this panel. A
         # force-arm is never a repeat: it may arrive while the arm it
         # completes is still finishing, and then waits for it.
-        if not force_arming_remote_id and self._ignores_repeat_arm(mode):
+        if not force_arming_remote_id and not suid and self._ignores_repeat_arm(mode):
             return
         self._arm_presses += 1
         press = self._arm_presses
@@ -1562,7 +1566,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         target: AlarmState | None = None
         first_exc: ArmingExceptionError | None = None
         pre_force_result: OperationStatus | None = self._last_arm_result
-        armed_with_exceptions = bool(force_arming_remote_id)
+        armed_with_exceptions = bool(force_params)
         effective_bypassed = bypassed_exceptions
         auto_forced = False
         self._operation.begin("arm", [self], mode)
@@ -1576,7 +1580,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     result = await self._execute_transition(target, **force_params)
                 except ArmingExceptionError as exc:
                     if (
-                        not force_arming_remote_id
+                        not force_params
                         and exc.allow_forcing
                         and self._auto_force_is_active
                     ):
@@ -1629,10 +1633,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             # sensor, or the panel now accepts it) leaves nothing to force past
             # — the panel is armed. Clear it before the state write so stale
             # exception attributes don't linger on the entity.
-            if self._force_context is not None:
-                if self._notifications_enabled:
-                    self._dismiss_arming_exception_notification()
-                self._clear_force_context()
+            self._clear_stale_force_context()
             self.async_write_ha_state()
             await self.coordinator.async_request_refresh()
             # Force-arm (after exceptions) keeps a different category so the
@@ -1662,6 +1663,10 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 self._notify_force_armed(effective_bypassed or [])
         except OperationTimeoutError as err:
             assert target is not None  # set before the transition that raised
+            # Drop any stale force context (e.g. an earlier Away blocked while
+            # this Home queued) before _handle_operation_timeout writes state,
+            # so a later Force Arm tap cannot send the wrong mode.
+            self._clear_stale_force_context()
             send_unconfirmed_force_notify = auto_forced and self._notifications_enabled
             await self._handle_operation_timeout(
                 err,
@@ -1682,9 +1687,12 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     alias="Armed with exceptions (unconfirmed)",
                     context=user_context,
                     exceptions=timeout_excs,
+                    unconfirmed=True,
                 )
             if auto_forced and first_exc is not None:
-                self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
+                self._fire_arming_exception_event(
+                    first_exc, mode, auto_forced=True, unconfirmed=True
+                )
             if send_unconfirmed_force_notify:
                 self._notify_force_armed(effective_bypassed or [], unconfirmed=True)
         except ArmingExceptionError as exc:
@@ -1827,6 +1835,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         mode: str,
         *,
         auto_forced: bool = False,
+        unconfirmed: bool = False,
     ) -> None:
         """Fire the arming-exception event under both ``verisure_owa_*`` and ``securitas_*``.
 
@@ -1836,7 +1845,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
 
         When ``auto_forced`` is True, the payload marks ``auto_forced: True``
         and sets ``allow_forcing: False`` so automations cannot trigger a
-        second force-arm.
+        second force-arm. ``unconfirmed`` marks a forced retry that timed out.
         """
         zones = [entry["alias"] for entry in _group_arm_exceptions(exc.exceptions)]
         payload: dict[str, Any] = {
@@ -1852,6 +1861,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         }
         if auto_forced:
             payload["auto_forced"] = True
+        if unconfirmed:
+            payload["unconfirmed"] = True
         fire_event(self.hass, "arming_exception", payload)
 
     def _fire_force_arm_expired_event(self) -> None:
@@ -1944,6 +1955,13 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._wipe_force_arm_state()
         self.async_write_ha_state()
 
+    def _clear_stale_force_context(self) -> None:
+        """Clear any pending force context and dismiss its prompt notification."""
+        if self._force_context is not None:
+            if self._notifications_enabled:
+                self._dismiss_arming_exception_notification()
+            self._clear_force_context()
+
     def _clear_force_context(self) -> None:
         """Cancel any pending TTL timer and wipe force-arm context attributes.
 
@@ -2029,6 +2047,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
 
         notify_group = self._config.get(CONF_NOTIFY_GROUP)
         if notify_group:
+            if unconfirmed:
+                self._unconfirmed_mobile_notified = True
             await self.hass.services.async_call(
                 domain="notify",
                 service=notify_group,

@@ -3718,6 +3718,9 @@ class _FakeEntity:
     async def async_manual_refresh(self) -> None:
         self.calls.append({})
 
+    async def async_set_auto_force_arm(self, enabled: bool) -> None:
+        self.calls.append({"enabled": enabled})
+
     async def async_fetch_image(self, id_signal: str, signal_type: str) -> dict:
         self.calls.append({"id_signal": id_signal, "signal_type": signal_type})
         return {"image_b64": "encoded", "mime_type": "image/jpeg"}
@@ -3784,6 +3787,95 @@ class TestRefreshAlarmTargets:
         await self._call(hass, {"entity_id": ids, "exclude": {"entity_id": [ids[1]]}})
 
         assert entities[ids[0]].calls == [{}]
+        assert entities[ids[1]].calls == []
+
+
+class TestV5EntityServicePermissions:
+    """v5+ entity services enforce POLICY_CONTROL on targeted entities."""
+
+    async def test_read_only_user_cannot_enable_auto_force_arm(
+        self, hass, hass_read_only_user
+    ):
+        from homeassistant.core import Context
+        from homeassistant.exceptions import Unauthorized
+
+        _, ids, entities = _setup_two_entities_in_an_area(hass, "alarm_control_panel")
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                "verisure_owa",
+                "set_auto_force_arm",
+                {"enabled": True},
+                target={"entity_id": ids[0]},
+                context=Context(user_id=hass_read_only_user.id),
+                blocking=True,
+            )
+        assert entities[ids[0]].calls == []
+
+    async def test_unknown_user_cannot_call_v5_entity_service(self, hass):
+        from homeassistant.core import Context
+        from homeassistant.exceptions import UnknownUser
+
+        _, ids, entities = _setup_two_entities_in_an_area(hass, "alarm_control_panel")
+        with pytest.raises(UnknownUser):
+            await hass.services.async_call(
+                "verisure_owa",
+                "set_auto_force_arm",
+                {"enabled": True},
+                target={"entity_id": ids[0]},
+                context=Context(user_id="nonexistent-user"),
+                blocking=True,
+            )
+        assert entities[ids[0]].calls == []
+
+    async def test_admin_user_can_enable_auto_force_arm(self, hass, hass_admin_user):
+        from homeassistant.core import Context
+
+        _, ids, entities = _setup_two_entities_in_an_area(hass, "alarm_control_panel")
+        await hass.services.async_call(
+            "verisure_owa",
+            "set_auto_force_arm",
+            {"enabled": True},
+            target={"entity_id": ids[0]},
+            context=Context(user_id=hass_admin_user.id),
+            blocking=True,
+        )
+        assert entities[ids[0]].calls == [{"enabled": True}]
+
+    async def test_system_context_without_user_id_is_allowed(self, hass):
+        from homeassistant.core import Context
+
+        _, ids, entities = _setup_two_entities_in_an_area(hass, "alarm_control_panel")
+        await hass.services.async_call(
+            "verisure_owa",
+            "set_auto_force_arm",
+            {"enabled": True},
+            target={"entity_id": ids[0]},
+            context=Context(user_id=None),
+            blocking=True,
+        )
+        assert entities[ids[0]].calls == [{"enabled": True}]
+
+    async def test_partial_permission_rejects_entire_call_before_dispatch(self, hass):
+        from homeassistant.auth.permissions import PolicyPermissions
+        from homeassistant.core import Context
+        from homeassistant.exceptions import Unauthorized
+
+        _, ids, entities = _setup_two_entities_in_an_area(hass, "alarm_control_panel")
+        user = await hass.auth.async_create_user("partial-user")
+        user.permissions = PolicyPermissions(
+            {"entities": {"entity_ids": {ids[0]: True, ids[1]: False}}},
+            perm_lookup=None,  # type: ignore[arg-type]
+        )
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                "verisure_owa",
+                "set_auto_force_arm",
+                {"enabled": True},
+                target={"entity_id": ids},
+                context=Context(user_id=user.id),
+                blocking=True,
+            )
+        assert entities[ids[0]].calls == []
         assert entities[ids[1]].calls == []
 
 

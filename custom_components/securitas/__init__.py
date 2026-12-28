@@ -34,6 +34,7 @@ except ImportError:
     from homeassistant.components.http import (
         StaticPathConfig,  # type: ignore[reportPrivateImportUsage]
     )
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     SOURCE_REAUTH,
@@ -61,6 +62,8 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
+    Unauthorized,
+    UnknownUser,
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
@@ -1469,10 +1472,26 @@ def _register_verisure_owa_entity_service(
                 f"dispatch verisure_owa.{service_name}"
             )
         entity_ids = await _async_extract_service_entity_ids(call)
+        user = None
+        if call.context.user_id is not None:
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if user is None:
+                raise UnknownUser(
+                    context=call.context,
+                    permission=POLICY_CONTROL,
+                )
         method_kwargs = remove_entity_service_fields(call)
         responses: dict[str, Any] = {}
         groups: dict[Any, list[tuple[str, Any]]] = {}
         for eid in sorted(entity_ids):
+            if user is not None and not user.permissions.check_entity(
+                eid, POLICY_CONTROL
+            ):
+                raise Unauthorized(
+                    context=call.context,
+                    entity_id=eid,
+                    permission=POLICY_CONTROL,
+                )
             entity = component.get_entity(eid)
             if entity is None or getattr(entity, method_name, None) is None:
                 continue
