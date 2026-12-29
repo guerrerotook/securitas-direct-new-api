@@ -36,6 +36,7 @@ from ..exceptions import (
 )
 from ..http_transport import HttpTransport
 from ..models import Installation, OtpPhone
+from ..read_only import check_read_only
 
 if TYPE_CHECKING:
     from custom_components.securitas.log_filter import SensitiveDataFilter
@@ -180,6 +181,11 @@ class _ClientBase:
     ) -> None:
         # Transport
         self._transport = transport
+        # Installations in read-only mode, each with the owners (config
+        # entries) asking for it (see set_read_only). One client serves every
+        # installation of the account, so it is kept per installation rather
+        # than as one flag, and per owner so one entry cannot lift another's.
+        self._read_only_owners: dict[str, set[str]] = {}
 
         # Credentials & locale
         self.username = username
@@ -1011,6 +1017,39 @@ class _ClientBase:
         """
         return await self._send(content, operation, installation=installation)
 
+    @property
+    def read_only_installations(self) -> frozenset[str]:
+        """The installation numbers currently in read-only mode."""
+        return frozenset(self._read_only_owners)
+
+    def set_read_only(
+        self, installation_number: str, enabled: bool, *, owner: str
+    ) -> None:
+        """Ask for read-only mode on one installation, or stop asking.
+
+        ``owner`` names who asks, normally a config entry. The installation
+        stays read-only while any owner asks for it, so a second entry for the
+        same installation cannot switch it off.
+
+        While on, ``_send`` refuses every operation for that installation that
+        is not in ``READ_ONLY_ALLOWED_OPERATIONS``, and also every such
+        operation that names no installation: it could be for this one.
+        """
+        if enabled:
+            self._read_only_owners.setdefault(installation_number, set()).add(owner)
+            return
+        owners = self._read_only_owners.get(installation_number)
+        if owners is None:
+            return
+        owners.discard(owner)
+        if not owners:
+            del self._read_only_owners[installation_number]
+
+    def release_read_only(self, owner: str) -> None:
+        """Stop asking for read-only mode on every installation ``owner`` holds."""
+        for installation_number in list(self._read_only_owners):
+            self.set_read_only(installation_number, False, owner=owner)
+
     async def _send(
         self,
         content: dict[str, Any],
@@ -1026,6 +1065,10 @@ class _ClientBase:
         a one-time code on the first send; the password login is kept with
         them so no credential-bearing request is ever repeated by the transport.
         """
+        if self._read_only_owners and (
+            installation is None or installation.number in self._read_only_owners
+        ):
+            check_read_only(operation, content)
         headers = self._build_headers(operation, installation=installation)
         try:
             response = await self._transport.execute(

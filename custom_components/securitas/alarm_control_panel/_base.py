@@ -46,6 +46,7 @@ from ..const import (
     CONF_CODE_HASH,
     CONF_CODE_IS_NUMERIC,
     CONF_OPERATION_POLL_TIMEOUT,
+    CONF_READ_ONLY,
     CONF_UNSUPPORTED_COMMANDS,
     DEFAULT_AUTO_FORCE_ARM,
     DEFAULT_OPERATION_POLL_TIMEOUT,
@@ -58,7 +59,7 @@ from ..coordinators import (
     InstallationOperation,
     OperationKind,
 )
-from ..entity import VerisureEntity
+from ..entity import VerisureEntity, read_only_error
 from ..events import (
     ARMING_EXCEPTION_DISMISSED_EVENT_TYPE,
     ARMING_EXCEPTION_EVENT_TYPE,
@@ -373,6 +374,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._update_interval: timedelta = timedelta(
             seconds=scan_seconds if scan_seconds > 0 else DEFAULT_SCAN_INTERVAL
         )
+        # Read-only mode: no arm modes offered, every action refused.
+        self._read_only: bool = bool(self._config.get(CONF_READ_ONLY, False))
         self._code_hash: str | None = self._config.get(CONF_CODE_HASH, None)
         self._attr_code_format: CodeFormat | None = None
         if self._code_hash:
@@ -735,6 +738,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self, state: AlarmControlPanelState, code: str | None = None
     ) -> None:
         """Arm the alarm in the specified mode."""
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         if not self._check_code_for_arm_if_required(code):
             return
         # An ignored repeat press must leave the running arm's Force Arm
@@ -1339,6 +1344,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         """Send disarm command."""
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         if not self._check_code(code):
             return
         # Capture the calling user's context up-front — HA expires
@@ -2221,6 +2228,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         If a service caller passes ``code`` explicitly (defence-in-depth for
         paranoid automations) we still validate it against the configured PIN.
         """
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         if self._force_context is None:
             _LOGGER.warning(
                 "force_arm called for %s but no force context available",
@@ -2303,6 +2312,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
     def supported_features(self) -> AlarmControlPanelEntityFeature:  # type: ignore[override]
         """Return the list of supported features."""
         features = AlarmControlPanelEntityFeature(0)
+        if self._read_only:
+            return features
         if AlarmControlPanelState.ARMED_HOME in self._command_map:
             features |= AlarmControlPanelEntityFeature.ARM_HOME
         if AlarmControlPanelState.ARMED_AWAY in self._command_map:
