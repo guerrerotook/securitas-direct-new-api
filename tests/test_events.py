@@ -566,3 +566,39 @@ class TestInjectHaEvent:
             event_time="2026-05-21 17:05:01",
         )
         assert coord.inject_event.call_args[0][0].time == "2026-05-21 17:05:01"
+
+    @pytest.mark.asyncio
+    async def test_synthetic_event_unconfirmed_until(self):
+        """unconfirmed_until defaults to None and propagates through inject_ha_event."""
+        default_ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            verisure_user="Home Assistant",
+        )
+        assert default_ev.unconfirmed_until is None
+
+        ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            verisure_user="Home Assistant",
+            unconfirmed=True,
+            unconfirmed_until="2026-05-21 17:07:00",
+        )
+        assert ev.unconfirmed_until == "2026-05-21 17:07:00"
+
+        installation = _make_test_installation()
+        coord = MagicMock(spec=ActivityCoordinator)
+        hass = _hass_with_activity_coord(installation, coord)
+
+        await inject_ha_event(
+            hass,
+            installation,
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            unconfirmed=True,
+            unconfirmed_until="2026-05-21 17:07:00",
+        )
+        assert (
+            coord.inject_event.call_args[0][0].unconfirmed_until
+            == "2026-05-21 17:07:00"
+        )

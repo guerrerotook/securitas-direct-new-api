@@ -221,6 +221,9 @@ class ActivityEvent(_NullSafeBase):
     # before the auto-force retry, used to pair slow retries (>15s) with the
     # panel's earlier ARMING_FAILED record.
     rejection_time: str | None = None
+    # Upper bound (YYYY-MM-DD HH:MM:SS) when an unconfirmed command timed out,
+    # widening the echo match window across the full poll timeout.
+    unconfirmed_until: str | None = None
     # When set, this polled (panel) entry is a probable duplicate of the
     # injected HA event whose ``id_signal`` this holds — i.e. the panel's own
     # echo of an action HA issued, matched by category + timestamp proximity.

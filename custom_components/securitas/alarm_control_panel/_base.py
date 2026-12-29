@@ -13,7 +13,7 @@ import logging
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 import homeassistant.components.alarm_control_panel as alarm
 from homeassistant.components.alarm_control_panel import (
@@ -23,7 +23,11 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.components.alarm_control_panel.const import AlarmControlPanelState
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import Context, Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceNotFound,
+    ServiceValidationError,
+)
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -55,6 +59,7 @@ from ..const import (
 from ..coordinators import (
     AlarmCoordinator,
     AlarmStatusData,
+    ForceArmAlert,
     InstallationOperation,
     OperationKind,
 )
@@ -415,10 +420,6 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._force_context: dict[str, Any] | None = None
         self._force_arm_expiry_unsub: Callable[[], None] | None = None
         self._last_handled_event_id: str | None = None
-        self._unconfirmed_mobile_notified: bool = False
-        self._pending_unconfirmed_force_arm: (
-            tuple[AlarmState, list[dict[str, Any]]] | None
-        ) = None
 
     @property
     def _auto_force_is_active(self) -> bool:
@@ -1290,109 +1291,218 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         """Per-installation id for the accepted-but-unconfirmed notification."""
         return f"{DOMAIN}.operation_unconfirmed_{self.installation.number}"
 
-    def _target_armed_in(self, target: AlarmState, reported: AlarmState) -> bool:
-        """Return True when every axis armed in ``target`` matches ``reported``."""
-        if target.interior not in (InteriorMode.OFF, reported.interior):
-            return False
-        if target.perimeter not in (PerimeterMode.OFF, reported.perimeter):
-            return False
-        return target.annex in (AnnexMode.OFF, reported.annex)
+    def _get_force_arm_alert(self) -> ForceArmAlert | None:
+        """Return the installation's ForceArmAlert if present (ignores mock attrs)."""
+        alert = getattr(self.coordinator, "force_arm_alert", None)
+        return alert if isinstance(alert, ForceArmAlert) else None
 
-    def _did_target_arm(
+    def _classify_target_in(self, target: AlarmState, reported: AlarmState) -> str:
+        """Classify how completely ``reported`` matches the axes requested in ``target``."""
+        requested: list[tuple[Any, Any]] = []
+        if target.interior != InteriorMode.OFF:
+            requested.append((target.interior, reported.interior != InteriorMode.OFF))
+        if target.perimeter != PerimeterMode.OFF:
+            requested.append(
+                (target.perimeter, reported.perimeter != PerimeterMode.OFF)
+            )
+        if target.annex != AnnexMode.OFF:
+            requested.append((target.annex, reported.annex != AnnexMode.OFF))
+        if not requested:
+            return "not_armed"
+        all_match = (
+            target.interior in (InteriorMode.OFF, reported.interior)
+            and target.perimeter in (PerimeterMode.OFF, reported.perimeter)
+            and target.annex in (AnnexMode.OFF, reported.annex)
+        )
+        if all_match:
+            return "armed"
+        if any(is_on for _, is_on in requested):
+            return "partial"
+        return "not_armed"
+
+    def _classify_force_arm_outcome(
         self, target: AlarmState, proto_code: str | None
-    ) -> bool | None:
-        """Judge whether a reconciled panel proto code confirms ``target`` armed.
-
-        Returns ``None`` for an unmodelled non-disarmed proto code (e.g. ``"N"``)
-        when ``target`` is a modelled state, so callers dismiss the unconfirmed
-        alert without claiming the alarm armed.
-        """
+    ) -> Literal["armed", "partial", "not_armed", "unknown"]:
+        """Classify a reconciled panel proto code for a pending forced arm."""
         if not proto_code or proto_code == PROTO_DISARMED:
-            return False
+            return "not_armed"
         reported = PROTO_TO_ALARM_STATE.get(proto_code)
         if reported is None:
-            return True if target not in ALARM_STATE_TO_PROTO else None
-        return self._target_armed_in(target, reported)
+            return "armed" if target not in ALARM_STATE_TO_PROTO else "unknown"
+        outcome = self._classify_target_in(target, reported)
+        if outcome == "armed":
+            return "armed"
+        if outcome == "partial":
+            return "partial"
+        return "not_armed"
 
-    def _schedule_clear_unconfirmed_mobile(self) -> None:
-        """Clear any pending unconfirmed mobile push notification if configured."""
+    def _pop_provisional_attr_on_siblings(self) -> bool:
+        """Pop ``state_provisional`` on every sibling panel; return True if any had it."""
+        had_provisional = False
+        for panel in self._siblings_on_installation():
+            if panel._attr_extra_state_attributes.pop("state_provisional", None):  # pylint: disable=protected-access
+                had_provisional = True
+                if panel is not self and panel.hass is not None:
+                    panel.async_write_ha_state()
+        return had_provisional
+
+    async def _async_send_mobile_notification(
+        self,
+        service_data: dict[str, Any],
+    ) -> None:
+        """Send a mobile notify call, logging a warning if the service is missing."""
         notify_group = self._config.get(CONF_NOTIFY_GROUP)
         if not notify_group:
             return
-        self.hass.async_create_task(
-            self.hass.services.async_call(
+        try:
+            await self.hass.services.async_call(
                 domain="notify",
                 service=notify_group,
-                service_data={
+                service_data=service_data,
+            )
+        except ServiceNotFound:
+            _LOGGER.warning(
+                "Notify service notify.%s not found for installation %s",
+                notify_group,
+                self.installation.number,
+            )
+
+    def _schedule_clear_unconfirmed_mobile(self) -> None:
+        """Clear any pending unconfirmed mobile push notification if configured."""
+        if not self._config.get(CONF_NOTIFY_GROUP):
+            return
+        self.hass.async_create_task(
+            self._async_send_mobile_notification(
+                {
                     "message": "clear_notification",
                     "data": {"tag": self._operation_unconfirmed_notification_id},
-                },
+                }
             )
         )
 
-    def _clear_provisional_state(self) -> None:
-        """Clear pending provisional/unconfirmed state on this panel without outcome alert."""
-        self._pending_unconfirmed_force_arm = None
-        if self.hass is not None:
-            self._set_state_provisional(False)
-        else:
-            self._attr_extra_state_attributes.pop("state_provisional", None)
-            self._unconfirmed_mobile_notified = False
-
-    def _clear_provisional_on_siblings(self) -> None:
-        """Dismiss any pending provisional state/alerts across sibling panels."""
-        for panel in self._siblings_on_installation():
-            panel._clear_provisional_state()  # pylint: disable=protected-access
-
-    def _set_state_provisional(
-        self, provisional: bool, *, proto_code: str | None = None
+    def _dismiss_force_arm_alert(
+        self,
+        *,
+        dismiss_persistent: bool = True,
+        clear_provisional: bool = False,
+        clear_mobile: bool = True,
     ) -> None:
-        """Flag the entity state as provisional (accepted-but-unconfirmed).
-
-        Clearing the flag reconciles the unconfirmed notification: pending
-        auto-force alerts are replaced according to ``proto_code`` (confirmed
-        force-armed vs. not-armed), while ordinary timeouts, unmodelled proto
-        codes, or explicit user disarm/re-arm dismissals simply clear the alert.
-        """
-        if provisional:
-            self._attr_extra_state_attributes["state_provisional"] = True
-        elif self._attr_extra_state_attributes.pop("state_provisional", None):
-            pending = self._pending_unconfirmed_force_arm
-            self._pending_unconfirmed_force_arm = None
-            clear_mobile = self._unconfirmed_mobile_notified
-            self._unconfirmed_mobile_notified = False
-            if pending is not None and proto_code is not None:
-                target, bypassed = pending
-                armed = self._did_target_arm(target, proto_code)
-                if armed is not None:
-                    self.hass.async_create_task(
-                        self._async_reconcile_unconfirmed_force_arm(
-                            bypassed, armed=armed, clear_mobile=clear_mobile
-                        )
-                    )
-                    return
-            notification_id = self._operation_unconfirmed_notification_id
+        """Clear the installation's shared ForceArmAlert and its notifications."""
+        alert = self._get_force_arm_alert()
+        if alert is not None:
+            self.coordinator.force_arm_alert = None
+        had_provisional = (
+            self._pop_provisional_attr_on_siblings() if clear_provisional else False
+        )
+        if (
+            self.hass is not None
+            and dismiss_persistent
+            and (alert is not None or had_provisional)
+        ):
             self.hass.async_create_task(
                 self.hass.services.async_call(
                     domain="persistent_notification",
                     service="dismiss",
-                    service_data={"notification_id": notification_id},
+                    service_data={
+                        "notification_id": self._operation_unconfirmed_notification_id
+                    },
+                )
+            )
+        if (
+            self.hass is not None
+            and clear_mobile
+            and alert is not None
+            and alert.mobile_notified
+        ):
+            self._schedule_clear_unconfirmed_mobile()
+
+    def _resolve_unconfirmed_force_arm_alert(
+        self, proto_code: str
+    ) -> Literal["armed", "partial", "not_armed", "unknown"] | None:
+        """Reconcile a pending ``unconfirmed`` ForceArmAlert against ``proto_code``."""
+        alert = self._get_force_arm_alert()
+        if alert is None or alert.kind != "unconfirmed":
+            return None
+        outcome = alert.panel._classify_force_arm_outcome(  # pylint: disable=protected-access
+            alert.target, proto_code
+        )
+        clear_mobile = alert.mobile_notified
+        self._pop_provisional_attr_on_siblings()
+        if outcome == "armed":
+            self.coordinator.force_arm_alert = None
+            self.hass.async_create_task(
+                self._async_reconcile_unconfirmed_force_arm(
+                    alert.bypassed, outcome="armed", clear_mobile=clear_mobile
+                )
+            )
+        elif outcome in ("partial", "not_armed"):
+            alert.kind = outcome
+            alert.mobile_notified = bool(self._config.get(CONF_NOTIFY_GROUP))
+            self.hass.async_create_task(
+                self._async_reconcile_unconfirmed_force_arm(
+                    alert.bypassed, outcome=outcome, clear_mobile=clear_mobile
+                )
+            )
+        else:
+            self.coordinator.force_arm_alert = None
+            self.hass.async_create_task(
+                self.hass.services.async_call(
+                    domain="persistent_notification",
+                    service="dismiss",
+                    service_data={
+                        "notification_id": self._operation_unconfirmed_notification_id
+                    },
                 )
             )
             if clear_mobile:
                 self._schedule_clear_unconfirmed_mobile()
+        return outcome
+
+    def _set_state_provisional(self, provisional: bool) -> None:
+        """Flag the entity state as provisional (accepted-but-unconfirmed).
+
+        Clearing an ordinary provisional flag dismisses the persistent
+        notification. Force-arm alerts are managed via the shared
+        ``coordinator.force_arm_alert`` record.
+        """
+        if provisional:
+            self._attr_extra_state_attributes["state_provisional"] = True
+        elif self._attr_extra_state_attributes.pop("state_provisional", None):
+            self.hass.async_create_task(
+                self.hass.services.async_call(
+                    domain="persistent_notification",
+                    service="dismiss",
+                    service_data={
+                        "notification_id": self._operation_unconfirmed_notification_id
+                    },
+                )
+            )
 
     def _reconcile_provisional(self, proto_code: str | None = None) -> None:
-        """Clear the provisional flag once an authoritative status is applied.
+        """Clear provisional state once an authoritative status is applied.
 
-        Shared by the combined panel and the axis sub-panels: the sub-panel
-        ``_update_from_coordinator`` override replaces the base method, so
-        without calling this it would never clear an accepted-but-unconfirmed
-        arm/disarm — leaving the flag set and its notification dangling
-        forever. Clearing the flag also resolves the notification. (#508)
+        Resolves any pending ``unconfirmed`` ForceArmAlert across the
+        installation, while leaving already-transitioned ``not_armed`` /
+        ``partial`` alerts visible until the next arm or disarm succeeds.
         """
-        if self._attr_extra_state_attributes.get("state_provisional"):
-            self._set_state_provisional(False, proto_code=proto_code)
+        if (
+            proto_code is not None
+            and self._resolve_unconfirmed_force_arm_alert(proto_code) is not None
+        ):
+            return
+        if self._get_force_arm_alert() is not None:
+            if self._attr_extra_state_attributes.get("state_provisional"):
+                self._attr_extra_state_attributes.pop("state_provisional", None)
+        elif self._pop_provisional_attr_on_siblings():
+            self.hass.async_create_task(
+                self.hass.services.async_call(
+                    domain="persistent_notification",
+                    service="dismiss",
+                    service_data={
+                        "notification_id": self._operation_unconfirmed_notification_id
+                    },
+                )
+            )
 
     def _optimistic_status(self, target: AlarmState) -> OperationStatus:
         """Build an OperationStatus reflecting the *intended* target state.
@@ -1440,10 +1550,11 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         reconcile — never roll back or report a failure.
         """
         self._set_waf_blocked(False)
-        self._pending_unconfirmed_force_arm = None
-        if notify and self._unconfirmed_mobile_notified:
-            self._schedule_clear_unconfirmed_mobile()
-        self._unconfirmed_mobile_notified = False
+        self._dismiss_force_arm_alert(
+            dismiss_persistent=False,
+            clear_provisional=True,
+            clear_mobile=notify,
+        )
         self._set_state_provisional(True)
         earlier = self.coordinator.possible_proto_codes
         if target not in ALARM_STATE_TO_PROTO:
@@ -1525,7 +1636,9 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             target = self._resolve_target_state("disarmed")
             result = await self._execute_transition(target)
             self._set_waf_blocked(False)
-            self._clear_provisional_on_siblings()
+            self._dismiss_force_arm_alert(
+                dismiss_persistent=True, clear_provisional=True
+            )
             self.update_status_alarm(result)
             self.async_write_ha_state()
             await self.coordinator.async_request_refresh()
@@ -1560,9 +1673,13 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         finally:
             self._operation.end()
 
-    async def _confirm_state_with_panel(self) -> None:
+    async def _confirm_state_with_panel(self) -> bool:
         """Ask the panel for its state, when the last command was accepted but
-        never confirmed, so an arm plans from what is really armed."""
+        never confirmed, so an arm plans from what is really armed.
+
+        Returns True when a pending unconfirmed forced arm was just confirmed
+        as fully armed by the panel's answer.
+        """
         try:
             status = await self._client.refresh_alarm_status(
                 self._installation, poll_timeout=self._poll_timeout
@@ -1574,13 +1691,25 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             ) from err
         if not is_proto_letter(status.protom_response):
             raise VerisureOwaError("The panel did not report its state before arming")
+        confirmed_prior_force = False
+        alert = self._get_force_arm_alert()
+        if alert is not None and alert.kind == "unconfirmed":
+            outcome = alert.panel._classify_force_arm_outcome(  # pylint: disable=protected-access
+                alert.target, status.protom_response
+            )
+            if outcome == "armed":
+                confirmed_prior_force = True
+            elif alert.panel is self or self._is_mappable:
+                self._dismiss_force_arm_alert(
+                    dismiss_persistent=True, clear_provisional=True
+                )
         # Show the answer in place of what was shown before Arming, then Arming
         # again: a failed arm rolls back to the state saved by _force_state,
         # which must be the answer, not the guess.
         self._state = self._last_state
-        self._clear_provisional_on_siblings()
         self._apply_panel_answer(status)
         self._force_state(AlarmControlPanelState.ARMING)
+        return confirmed_prior_force
 
     def _apply_panel_answer(self, status: OperationStatus) -> None:
         """Take the panel's answer to a status check as the installation's
@@ -1654,12 +1783,14 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         armed_with_exceptions = bool(force_params)
         effective_bypassed = bypassed_exceptions
         auto_forced = False
+        confirmed_prior_force = False
         self._operation.begin("arm", [self], mode)
         try:
             self._force_state(AlarmControlPanelState.ARMING)
             if self.coordinator.confirmed_is_provisional:
-                await self._confirm_state_with_panel()
+                confirmed_prior_force = await self._confirm_state_with_panel()
             target = self._resolve_target_state(mode)
+            pre_transition_result = self._last_arm_result
             try:
                 try:
                     result = await self._execute_transition(target, **force_params)
@@ -1721,7 +1852,9 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     },
                 ) from err
             self._set_waf_blocked(False)
-            self._clear_provisional_on_siblings()
+            self._dismiss_force_arm_alert(
+                dismiss_persistent=True, clear_provisional=True
+            )
             self.update_status_alarm(result)
             # A plain arm (or server-side auto-force) that succeeds while a
             # force context is still pending (the user retried after closing the
@@ -1731,6 +1864,11 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             self._clear_stale_force_context()
             self.async_write_ha_state()
             await self.coordinator.async_request_refresh()
+            # If _confirm_state_with_panel already confirmed a prior forced arm
+            # and we sent no command, don't bury its bypassed sensors under a
+            # plain Armed timeline entry.
+            if confirmed_prior_force and self._last_arm_result is pre_transition_result:
+                return
             # Force-arm (after exceptions) keeps a different category so the
             # bypassed-zones state is visible in the timeline.
             forced_excs: list[ActivityException] | None = None
@@ -1772,9 +1910,12 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 notify=not send_unconfirmed_force_notify,
             )
             if send_unconfirmed_force_notify:
-                self._pending_unconfirmed_force_arm = (
-                    target,
-                    list(effective_bypassed or []),
+                self.coordinator.force_arm_alert = ForceArmAlert(
+                    target=target,
+                    panel=self,
+                    bypassed=list(effective_bypassed or []),
+                    mobile_notified=bool(self._config.get(CONF_NOTIFY_GROUP)),
+                    kind="unconfirmed",
                 )
             if armed_with_exceptions:
                 timeout_excs = (
@@ -1793,6 +1934,9 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     auto_forced=auto_forced,
                     rejection_time=first_rejection_time,
                     event_time=retry_started_time,
+                    unconfirmed_until=datetime.datetime.now().strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    ),
                 )
             if auto_forced and first_exc is not None:
                 self._fire_arming_exception_event(
@@ -1839,6 +1983,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 alias="Arming failed",
                 context=user_context,
                 exceptions=[_to_activity_exception(e) for e in reported_exc.exceptions],
+                auto_forced=auto_forced,
+                rejection_time=first_rejection_time,
             )
         except VerisureOwaError as err:
             if first_exc is not None and self._last_arm_result is pre_force_result:
@@ -1858,6 +2004,12 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     exceptions=[
                         _to_activity_exception(e) for e in first_exc.exceptions
                     ],
+                    auto_forced=auto_forced,
+                    rejection_time=first_rejection_time,
+                )
+            elif first_exc is not None:
+                await self._async_report_partial_auto_force_failure(
+                    first_exc, mode, err, user_context, first_rejection_time
                 )
             else:
                 answered = self._show_last_arm_result()
@@ -1865,6 +2017,15 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     "Arm failed for %s: %s", self.installation.number, err.log_detail()
                 )
                 self._handle_arm_disarm_error(err, "arm_failed")
+                if (
+                    answered
+                    and self._last_arm_result is not None
+                    and is_proto_letter(self._last_arm_result.protom_response)
+                    and self._last_arm_result.protom_response != PROTO_DISARMED
+                ):
+                    self._dismiss_force_arm_alert(
+                        dismiss_persistent=True, clear_provisional=True
+                    )
                 self.async_write_ha_state()
                 if answered:
                     await self.coordinator.async_request_refresh()
@@ -1883,6 +2044,12 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     exceptions=[
                         _to_activity_exception(e) for e in first_exc.exceptions
                     ],
+                    auto_forced=auto_forced,
+                    rejection_time=first_rejection_time,
+                )
+            elif first_exc is not None:
+                await self._async_report_partial_auto_force_failure(
+                    first_exc, mode, err, user_context, first_rejection_time
                 )
             else:
                 answered = self._show_last_arm_result()
@@ -1893,11 +2060,46 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         finally:
             self._operation.end()
 
+    async def _async_report_partial_auto_force_failure(
+        self,
+        first_exc: ArmingExceptionError,
+        mode: str,
+        err: VerisureOwaError | HomeAssistantError,
+        user_context: Context | None,
+        first_rejection_time: str | None,
+    ) -> None:
+        """Report bypassed sensors when a forced first command succeeded and the next failed."""
+        answered = self._show_last_arm_result()
+        detail = err.log_detail() if isinstance(err, VerisureOwaError) else err
+        _LOGGER.error("Arm failed for %s: %s", self.installation.number, detail)
+        if isinstance(err, VerisureOwaError):
+            self._handle_arm_disarm_error(err, "arm_failed")
+        if answered:
+            self._dismiss_force_arm_alert(
+                dismiss_persistent=True, clear_provisional=True
+            )
+        self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
+        self.async_write_ha_state()
+        if answered:
+            await self.coordinator.async_request_refresh()
+        await self._add_arm_failed_activity(
+            err,
+            user_context,
+            exceptions=[_to_activity_exception(e) for e in first_exc.exceptions],
+            auto_forced=True,
+            rejection_time=first_rejection_time,
+        )
+        if self._notifications_enabled:
+            self._notify_force_armed(first_exc.exceptions, partial=True)
+
     async def _add_arm_failed_activity(
         self,
         err: VerisureOwaError | HomeAssistantError,
         context: Context | None,
         exceptions: list[ActivityException] | None = None,
+        *,
+        auto_forced: bool = False,
+        rejection_time: str | None = None,
     ) -> None:
         """Add an "Arm failed" entry to the activity log."""
         await inject_ha_event(
@@ -1907,6 +2109,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             alias=f"Arm failed: {err}",
             context=context,
             exceptions=exceptions,
+            auto_forced=auto_forced,
+            rejection_time=rejection_time,
         )
 
     def _show_last_arm_result(self) -> bool:
@@ -2096,41 +2300,62 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._attr_extra_state_attributes.pop("force_arm_available", None)
 
     def _notify_force_armed(
-        self, bypassed: list[dict[str, Any]], *, unconfirmed: bool = False
+        self,
+        bypassed: list[dict[str, Any]],
+        *,
+        unconfirmed: bool = False,
+        partial: bool = False,
     ) -> None:
-        """Schedule the "force-armed" (or unconfirmed) notification (sync-callable)."""
-        if unconfirmed and self._config.get(CONF_NOTIFY_GROUP):
-            self._unconfirmed_mobile_notified = True
+        """Schedule the "force-armed" (or unconfirmed/partial) notification."""
         self.hass.async_create_task(
-            self._async_notify_force_armed(bypassed, unconfirmed=unconfirmed)
+            self._async_notify_force_armed(
+                bypassed, unconfirmed=unconfirmed, partial=partial
+            )
         )
 
     async def _async_reconcile_unconfirmed_force_arm(
         self,
         bypassed: list[dict[str, Any]],
         *,
-        armed: bool,
+        outcome: Literal["armed", "partial", "not_armed"],
         clear_mobile: bool,
     ) -> None:
         """Replace an unconfirmed auto-force alert based on the reconciled panel state."""
         notification_id = self._operation_unconfirmed_notification_id
-        notify_group = self._config.get(CONF_NOTIFY_GROUP)
-        if armed:
+        if outcome == "armed":
+            # Create the confirmed persistent alert before touching mobile
+            # services so a missing notify.<group> never drops confirmation.
+            await self._async_notify_force_armed(
+                bypassed, unconfirmed=False, send_mobile=False
+            )
             await self.hass.services.async_call(
                 domain="persistent_notification",
                 service="dismiss",
                 service_data={"notification_id": notification_id},
             )
-            if clear_mobile and notify_group:
-                await self.hass.services.async_call(
-                    domain="notify",
-                    service=notify_group,
-                    service_data={
+            if clear_mobile:
+                await self._async_send_mobile_notification(
+                    {
                         "message": "clear_notification",
                         "data": {"tag": notification_id},
-                    },
+                    }
                 )
-            await self._async_notify_force_armed(bypassed, unconfirmed=False)
+            _, _, title, _, mobile_message = self._build_force_armed_strings(
+                bypassed, unconfirmed=False, partial=False
+            )
+            await self._async_send_mobile_notification(
+                {
+                    "title": title,
+                    "message": mobile_message,
+                    "data": {"tag": self._force_armed_notification_id},
+                }
+            )
+            return
+
+        if outcome == "partial":
+            await self._async_notify_force_armed(
+                bypassed, partial=True, notification_id=notification_id
+            )
             return
 
         entry = get_notification_strings(self.hass, "force_arm_not_armed")
@@ -2144,26 +2369,22 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 "notification_id": notification_id,
             },
         )
-        if notify_group:
-            await self.hass.services.async_call(
-                domain="notify",
-                service=notify_group,
-                service_data={
-                    "title": title,
-                    "message": entry.get("mobile_message", ""),
-                    "data": {"tag": notification_id},
-                },
-            )
+        await self._async_send_mobile_notification(
+            {
+                "title": title,
+                "message": entry.get("mobile_message", ""),
+                "data": {"tag": notification_id},
+            }
+        )
 
-    async def _async_notify_force_armed(
-        self, bypassed: list[dict[str, Any]], *, unconfirmed: bool = False
-    ) -> None:
-        """Send the persistent + mobile "force-armed" notification.
-
-        The counterpart to the arm-exception prompt: an auto-forced arm
-        suppresses the prompt and sends this instead so the user learns their
-        alarm armed (or was sent unconfirmed) past the listed exceptions.
-        """
+    def _build_force_armed_strings(
+        self,
+        bypassed: list[dict[str, Any]],
+        *,
+        unconfirmed: bool,
+        partial: bool,
+    ) -> tuple[str, str, str, str, str]:
+        """Return ``(key, sensor_list, title, persistent_message, mobile_message)``."""
         items, non_open = _format_exception_lines(self.hass, bypassed, [])
         if items:
             sensor_list = "\n".join(f"- {z}" for z in items)
@@ -2178,6 +2399,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 if non_open
                 else "force_arm_unconfirmed"
             )
+        elif partial:
+            key = "force_arm_partial_exceptions" if non_open else "force_arm_partial"
         else:
             key = (
                 "armed_with_sensor_exceptions" if non_open else "armed_with_exceptions"
@@ -2190,8 +2413,29 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         mobile_message = entry.get("mobile_message", "").replace(
             "{sensor_list}", short_details
         )
+        return key, sensor_list, title, persistent_message, mobile_message
 
-        notification_id = (
+    async def _async_notify_force_armed(
+        self,
+        bypassed: list[dict[str, Any]],
+        *,
+        unconfirmed: bool = False,
+        partial: bool = False,
+        notification_id: str | None = None,
+        send_mobile: bool = True,
+    ) -> None:
+        """Send the persistent + mobile "force-armed" notification.
+
+        The counterpart to the arm-exception prompt: an auto-forced arm
+        suppresses the prompt and sends this instead so the user learns their
+        alarm armed (or was sent unconfirmed / partly armed) past exceptions.
+        """
+        _, _, title, persistent_message, mobile_message = (
+            self._build_force_armed_strings(
+                bypassed, unconfirmed=unconfirmed, partial=partial
+            )
+        )
+        target_id = notification_id or (
             self._operation_unconfirmed_notification_id
             if unconfirmed
             else self._force_armed_notification_id
@@ -2202,20 +2446,16 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             service_data={
                 "title": title,
                 "message": persistent_message,
-                "notification_id": notification_id,
+                "notification_id": target_id,
             },
         )
-
-        notify_group = self._config.get(CONF_NOTIFY_GROUP)
-        if notify_group:
-            await self.hass.services.async_call(
-                domain="notify",
-                service=notify_group,
-                service_data={
+        if send_mobile:
+            await self._async_send_mobile_notification(
+                {
                     "title": title,
                     "message": mobile_message,
-                    "data": {"tag": notification_id},
-                },
+                    "data": {"tag": target_id},
+                }
             )
 
     @property

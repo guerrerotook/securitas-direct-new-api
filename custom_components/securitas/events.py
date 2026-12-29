@@ -128,6 +128,7 @@ def make_synthetic_event(
     auto_forced: bool = False,
     rejection_time: str | None = None,
     event_time: str | None = None,
+    unconfirmed_until: str | None = None,
 ) -> ActivityEvent:
     """Build a HA-side ActivityEvent for injection into the coordinator.
 
@@ -172,6 +173,7 @@ def make_synthetic_event(
         unconfirmed=unconfirmed,
         auto_forced=auto_forced,
         rejection_time=rejection_time,
+        unconfirmed_until=unconfirmed_until,
     )
 
 
@@ -209,6 +211,7 @@ async def inject_ha_event(
     auto_forced: bool = False,
     rejection_time: str | None = None,
     event_time: str | None = None,
+    unconfirmed_until: str | None = None,
 ) -> None:
     """Inject a HA-side event into the activity timeline for `installation`.
 
@@ -237,6 +240,7 @@ async def inject_ha_event(
         auto_forced=auto_forced,
         rejection_time=rejection_time,
         event_time=event_time,
+        unconfirmed_until=unconfirmed_until,
     )
     coord.inject_event(event)
 

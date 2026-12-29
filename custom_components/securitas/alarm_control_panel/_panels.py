@@ -144,7 +144,9 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
                 result = await self._disarm_circuits_unconditional(set(circuits))
             for entity in affected:
                 entity.update_status_alarm(result)
-            self._clear_provisional_on_siblings()  # type: ignore[attr-defined]
+            self._dismiss_force_arm_alert(  # type: ignore[attr-defined]
+                dismiss_persistent=True, clear_provisional=True
+            )
             ok = True
         except (VerisureOwaError, HomeAssistantError) as err:
             # VerisureOwaError includes OperationTimeoutError (command accepted
@@ -343,10 +345,16 @@ class _AxisSubPanelMixin:
         )
         self._state = self._extract_state(joint)  # type: ignore[attr-defined]
 
-    def _target_armed_in(self, target: AlarmState, reported: AlarmState) -> bool:
-        """Check whether this sub-panel's own axis reached ``target``."""
-        field, _off, _armed = _AXIS_FIELDS[self._AXIS]
-        return getattr(reported, field) == getattr(target, field)
+    def _classify_target_in(self, target: AlarmState, reported: AlarmState) -> str:
+        """Classify whether this sub-panel's own axis reached ``target``."""
+        field, off, _armed = _AXIS_FIELDS[self._AXIS]
+        got = getattr(reported, field)
+        want = getattr(target, field)
+        if got == want:
+            return "armed"
+        if got != off:
+            return "partial"
+        return "not_armed"
 
     def _show_state_check_answer(self, status: OperationStatus) -> None:
         """Keep the display when the answer is a code we don't model, as a

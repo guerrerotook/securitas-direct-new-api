@@ -2591,6 +2591,88 @@ class TestActivityCoordinator:
         assert by_id["901"].duplicate_of == "ha-auto"
 
     @pytest.mark.asyncio
+    async def test_auto_forced_arming_failed_pairs_both_polled_arming_failed_records(
+        self,
+    ):
+        """When the forced retry is also refused, both polled ARMING_FAILED rows fold under one event."""
+        hass = _make_hass()
+        client = _make_client()
+        queue = _make_queue()
+        installation = _make_installation()
+
+        client.get_activity.return_value = []
+        coord = self._make_coordinator(hass, client, queue, installation)
+        await coord._async_update_data()  # baseline
+
+        coord.inject_event(
+            _make_event(
+                "ha-fail",
+                category=ActivityCategory.ARMING_FAILED,
+                time="2026-05-21 17:05:06",
+                injected=True,
+                auto_forced=True,
+                rejection_time="2026-05-21 17:05:00",
+            )
+        )
+        fail_1 = _make_event(
+            "901",
+            category=ActivityCategory.ARMING_FAILED,
+            time="2026-05-21 17:05:01",
+        )
+        fail_2 = _make_event(
+            "902",
+            category=ActivityCategory.ARMING_FAILED,
+            time="2026-05-21 17:05:07",
+        )
+        client.get_activity.return_value = [fail_1, fail_2]
+        result = await coord._async_update_data()
+
+        by_id = {e.id_signal: e for e in result.events}
+        assert by_id["901"].duplicate_of == "ha-fail"
+        assert by_id["902"].duplicate_of == "ha-fail"
+        assert result.new_events == []
+
+    @pytest.mark.asyncio
+    async def test_unconfirmed_event_pairs_polled_echo_within_timeout_window(self):
+        """Unconfirmed forced arm pairs a polled echo up to unconfirmed_until + window, not beyond."""
+        hass = _make_hass()
+        client = _make_client()
+        queue = _make_queue()
+        installation = _make_installation()
+
+        client.get_activity.return_value = []
+        coord = self._make_coordinator(hass, client, queue, installation)
+        await coord._async_update_data()  # baseline
+
+        coord.inject_event(
+            _make_event(
+                "ha-unconf",
+                category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+                time="2026-05-21 17:05:00",
+                injected=True,
+                unconfirmed=True,
+                unconfirmed_until="2026-05-21 17:07:00",
+            )
+        )
+        echo_in_window = _make_event(
+            "902",
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            time="2026-05-21 17:06:10",
+        )
+        echo_past_window = _make_event(
+            "903",
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            time="2026-05-21 17:07:30",
+        )
+        client.get_activity.return_value = [echo_in_window, echo_past_window]
+        result = await coord._async_update_data()
+
+        by_id = {e.id_signal: e for e in result.events}
+        assert by_id["902"].duplicate_of == "ha-unconf"
+        assert by_id["903"].duplicate_of is None
+        assert [e.id_signal for e in result.new_events] == ["903"]
+
+    @pytest.mark.asyncio
     async def test_third_refresh_flags_only_unseen_ids(self):
         """Seen ids accumulate across polls — events from earlier polls aren't re-fired."""
         hass = _make_hass()
