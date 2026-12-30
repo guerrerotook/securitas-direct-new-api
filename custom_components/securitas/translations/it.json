@@ -101,7 +101,8 @@
                         "data": {
                             "code": "Codice PIN (lasciare vuoto per non usare un PIN)",
                             "code_arm_required": "Richiedere anche il codice PIN (se presente) per attivare l'allarme",
-                            "lock_code_required": "Richiedere anche il codice PIN (se presente) per le operazioni sulla serratura"
+                            "lock_code_required": "Richiedere anche il codice PIN (se presente) per le operazioni sulla serratura",
+                            "read_only": "Modalità sola lettura: mostra lo stato dell'allarme, senza mai inserire, disinserire, bloccare le serrature o scattare foto"
                         }
                     },
                     "notifications": {
@@ -174,7 +175,8 @@
                         "data": {
                             "code": "Codice PIN (lasciare vuoto per non usare un PIN)",
                             "code_arm_required": "Richiedere anche il codice PIN (se presente) per attivare l'allarme",
-                            "lock_code_required": "Richiedere anche il codice PIN (se presente) per le operazioni sulla serratura"
+                            "lock_code_required": "Richiedere anche il codice PIN (se presente) per le operazioni sulla serratura",
+                            "read_only": "Modalità sola lettura: mostra lo stato dell'allarme, senza mai inserire, disinserire, bloccare le serrature o scattare foto"
                         }
                     },
                     "notifications": {
@@ -280,6 +282,9 @@
     "exceptions": {
         "invalid_pin_code": {
             "message": "Codice PIN non valido per {entity_id}"
+        },
+        "read_only_mode": {
+            "message": "{entity_id} è in modalità sola lettura: inserimento, disinserimento, serrature e foto sono disattivati nelle opzioni dell'integrazione"
         },
         "unsupported_alarm_mode": {
             "message": "Questa modalità di allarme non è supportata dal tuo pannello (rifiutato: {tried}). Controlla le mappature degli stati nelle opzioni dell'integrazione (Impostazioni → Dispositivi e servizi → Verisure OWA → Configura)."

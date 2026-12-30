@@ -306,6 +306,7 @@ class ForceArmAlert:
     bypassed: list[dict[str, Any]]
     mobile_notified: bool = False
     kind: ForceArmAlertKind = "unconfirmed"
+    before: AlarmState | None = None
 
 
 class AlarmCoordinator(DataUpdateCoordinator[AlarmStatusData]):

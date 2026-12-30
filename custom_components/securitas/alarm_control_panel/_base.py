@@ -50,6 +50,7 @@ from ..const import (
     CONF_CODE_HASH,
     CONF_CODE_IS_NUMERIC,
     CONF_OPERATION_POLL_TIMEOUT,
+    CONF_READ_ONLY,
     CONF_UNSUPPORTED_COMMANDS,
     DEFAULT_AUTO_FORCE_ARM,
     DEFAULT_OPERATION_POLL_TIMEOUT,
@@ -63,7 +64,7 @@ from ..coordinators import (
     InstallationOperation,
     OperationKind,
 )
-from ..entity import VerisureEntity
+from ..entity import VerisureEntity, read_only_error
 from ..events import (
     ARMING_EXCEPTION_DISMISSED_EVENT_TYPE,
     ARMING_EXCEPTION_EVENT_TYPE,
@@ -394,6 +395,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self._update_interval: timedelta = timedelta(
             seconds=scan_seconds if scan_seconds > 0 else DEFAULT_SCAN_INTERVAL
         )
+        # Read-only mode: no arm modes offered, every action refused.
+        self._read_only: bool = bool(self._config.get(CONF_READ_ONLY, False))
         self._code_hash: str | None = self._config.get(CONF_CODE_HASH, None)
         self._attr_code_format: CodeFormat | None = None
         if self._code_hash:
@@ -791,6 +794,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         self, state: AlarmControlPanelState, code: str | None = None
     ) -> None:
         """Arm the alarm in the specified mode."""
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         if not self._check_code_for_arm_if_required(code):
             return
         # An ignored repeat press must leave the running arm's Force Arm
@@ -1296,17 +1301,61 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         alert = getattr(self.coordinator, "force_arm_alert", None)
         return alert if isinstance(alert, ForceArmAlert) else None
 
-    def _classify_target_in(self, target: AlarmState, reported: AlarmState) -> str:
-        """Classify how completely ``reported`` matches the axes requested in ``target``."""
-        requested: list[tuple[Any, Any]] = []
+    def _alert_axes(self, target: AlarmState) -> frozenset[str]:
+        """Return the circuit axes requested ON in ``target``."""
+        axes: set[str] = set()
         if target.interior != InteriorMode.OFF:
-            requested.append((target.interior, reported.interior != InteriorMode.OFF))
+            axes.add(CIRCUIT_INTERIOR)
+        if target.perimeter != PerimeterMode.OFF:
+            axes.add(CIRCUIT_PERIMETER)
+        if target.annex != AnnexMode.OFF:
+            axes.add(CIRCUIT_ANNEX)
+        return (
+            frozenset(axes)
+            if axes
+            else frozenset({CIRCUIT_INTERIOR, CIRCUIT_PERIMETER, CIRCUIT_ANNEX})
+        )
+
+    def _command_axes(self) -> frozenset[str]:
+        """Return the circuit axes controlled by this panel."""
+        return frozenset({CIRCUIT_INTERIOR, CIRCUIT_PERIMETER, CIRCUIT_ANNEX})
+
+    def _axes_cover_alert(self, axes: frozenset[str], alert: ForceArmAlert) -> bool:
+        """Return True when ``axes`` overlap the axes ``alert`` is about."""
+        return bool(axes & alert.panel._alert_axes(alert.target))  # pylint: disable=protected-access
+
+    def _classify_target_in(
+        self,
+        target: AlarmState,
+        reported: AlarmState,
+        before: AlarmState | None = None,
+    ) -> str:
+        """Classify how completely ``reported`` matches the axes requested in ``target``."""
+        requested: list[tuple[Any, Any, Any]] = []
+        if target.interior != InteriorMode.OFF:
+            requested.append(
+                (
+                    reported.interior,
+                    InteriorMode.OFF,
+                    None if before is None else before.interior,
+                )
+            )
         if target.perimeter != PerimeterMode.OFF:
             requested.append(
-                (target.perimeter, reported.perimeter != PerimeterMode.OFF)
+                (
+                    reported.perimeter,
+                    PerimeterMode.OFF,
+                    None if before is None else before.perimeter,
+                )
             )
         if target.annex != AnnexMode.OFF:
-            requested.append((target.annex, reported.annex != AnnexMode.OFF))
+            requested.append(
+                (
+                    reported.annex,
+                    AnnexMode.OFF,
+                    None if before is None else before.annex,
+                )
+            )
         if not requested:
             return "not_armed"
         all_match = (
@@ -1316,12 +1365,17 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         )
         if all_match:
             return "armed"
-        if any(is_on for _, is_on in requested):
+        if any(
+            got != off and (prev is None or got != prev) for got, off, prev in requested
+        ):
             return "partial"
         return "not_armed"
 
     def _classify_force_arm_outcome(
-        self, target: AlarmState, proto_code: str | None
+        self,
+        target: AlarmState,
+        proto_code: str | None,
+        before: AlarmState | None = None,
     ) -> Literal["armed", "partial", "not_armed", "unknown"]:
         """Classify a reconciled panel proto code for a pending forced arm."""
         if not proto_code or proto_code == PROTO_DISARMED:
@@ -1329,7 +1383,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         reported = PROTO_TO_ALARM_STATE.get(proto_code)
         if reported is None:
             return "armed" if target not in ALARM_STATE_TO_PROTO else "unknown"
-        outcome = self._classify_target_in(target, reported)
+        outcome = self._classify_target_in(target, reported, before)
         if outcome == "armed":
             return "armed"
         if outcome == "partial":
@@ -1416,16 +1470,21 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         ):
             self._schedule_clear_unconfirmed_mobile()
 
-    def _resolve_unconfirmed_force_arm_alert(
-        self, proto_code: str
-    ) -> Literal["armed", "partial", "not_armed", "unknown"] | None:
-        """Reconcile a pending ``unconfirmed`` ForceArmAlert against ``proto_code``."""
+    def _resolve_force_arm_alert(self, proto_code: str) -> bool:
+        """Reconcile any active ForceArmAlert against ``proto_code``."""
         alert = self._get_force_arm_alert()
-        if alert is None or alert.kind != "unconfirmed":
-            return None
+        if alert is None:
+            return False
         outcome = alert.panel._classify_force_arm_outcome(  # pylint: disable=protected-access
-            alert.target, proto_code
+            alert.target, proto_code, alert.before
         )
+        if alert.kind != "unconfirmed":
+            if outcome == alert.kind:
+                return False
+            self._dismiss_force_arm_alert(
+                dismiss_persistent=True, clear_provisional=True
+            )
+            return True
         clear_mobile = alert.mobile_notified
         self._pop_provisional_attr_on_siblings()
         if outcome == "armed":
@@ -1456,7 +1515,32 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             )
             if clear_mobile:
                 self._schedule_clear_unconfirmed_mobile()
-        return outcome
+        return True
+
+    def _finish_force_arm_alert_after_command(
+        self,
+        proto_code: str | None,
+        *,
+        axes: frozenset[str] | None = None,
+    ) -> None:
+        """Dismiss the alert if ``axes`` cover it; otherwise reconcile against ``proto_code``."""
+        cmd_axes = self._command_axes() if axes is None else axes
+        alert = self._get_force_arm_alert()
+        if alert is None or self._axes_cover_alert(cmd_axes, alert):
+            self._dismiss_force_arm_alert(
+                dismiss_persistent=True, clear_provisional=True
+            )
+        elif proto_code and is_proto_letter(proto_code):
+            self._resolve_force_arm_alert(proto_code)
+
+    def _reconcile_force_arm_alert_on_last_result(self, answered: bool) -> None:
+        """Reconcile any active ForceArmAlert against ``_last_arm_result`` when answered."""
+        if (
+            answered
+            and self._last_arm_result is not None
+            and is_proto_letter(self._last_arm_result.protom_response)
+        ):
+            self._resolve_force_arm_alert(self._last_arm_result.protom_response)
 
     def _set_state_provisional(self, provisional: bool) -> None:
         """Flag the entity state as provisional (accepted-but-unconfirmed).
@@ -1481,14 +1565,10 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
     def _reconcile_provisional(self, proto_code: str | None = None) -> None:
         """Clear provisional state once an authoritative status is applied.
 
-        Resolves any pending ``unconfirmed`` ForceArmAlert across the
-        installation, while leaving already-transitioned ``not_armed`` /
-        ``partial`` alerts visible until the next arm or disarm succeeds.
+        Reconciles any active ForceArmAlert across the installation, keeping
+        ``not_armed`` / ``partial`` alerts visible while they remain accurate.
         """
-        if (
-            proto_code is not None
-            and self._resolve_unconfirmed_force_arm_alert(proto_code) is not None
-        ):
+        if proto_code is not None and self._resolve_force_arm_alert(proto_code):
             return
         if self._get_force_arm_alert() is not None:
             if self._attr_extra_state_attributes.get("state_provisional"):
@@ -1609,6 +1689,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         """Send disarm command."""
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         if not self._check_code(code):
             return
         # Capture the calling user's context up-front — HA expires
@@ -1636,9 +1718,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             target = self._resolve_target_state("disarmed")
             result = await self._execute_transition(target)
             self._set_waf_blocked(False)
-            self._dismiss_force_arm_alert(
-                dismiss_persistent=True, clear_provisional=True
-            )
+            self._finish_force_arm_alert_after_command(result.protom_response)
             self.update_status_alarm(result)
             self.async_write_ha_state()
             await self.coordinator.async_request_refresh()
@@ -1695,11 +1775,11 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         alert = self._get_force_arm_alert()
         if alert is not None and alert.kind == "unconfirmed":
             outcome = alert.panel._classify_force_arm_outcome(  # pylint: disable=protected-access
-                alert.target, status.protom_response
+                alert.target, status.protom_response, alert.before
             )
             if outcome == "armed":
                 confirmed_prior_force = True
-            elif alert.panel is self or self._is_mappable:
+            elif self._axes_cover_alert(self._command_axes(), alert):
                 self._dismiss_force_arm_alert(
                     dismiss_persistent=True, clear_provisional=True
                 )
@@ -1772,6 +1852,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         # (pyright reportPossiblyUnbound); it is always set before the awaited
         # transition that can raise OperationTimeoutError.
         target: AlarmState | None = None
+        before_state: AlarmState | None = None
         first_exc: ArmingExceptionError | None = None
         first_rejection_time: str | None = None
         retry_started_time: str | None = (
@@ -1789,6 +1870,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             self._force_state(AlarmControlPanelState.ARMING)
             if self.coordinator.confirmed_is_provisional:
                 confirmed_prior_force = await self._confirm_state_with_panel()
+            before_state = self._planning_state()
             target = self._resolve_target_state(mode)
             pre_transition_result = self._last_arm_result
             try:
@@ -1852,9 +1934,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     },
                 ) from err
             self._set_waf_blocked(False)
-            self._dismiss_force_arm_alert(
-                dismiss_persistent=True, clear_provisional=True
-            )
+            self._finish_force_arm_alert_after_command(result.protom_response)
             self.update_status_alarm(result)
             # A plain arm (or server-side auto-force) that succeeds while a
             # force context is still pending (the user retried after closing the
@@ -1916,6 +1996,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     bypassed=list(effective_bypassed or []),
                     mobile_notified=bool(self._config.get(CONF_NOTIFY_GROUP)),
                     kind="unconfirmed",
+                    before=before_state,
                 )
             if armed_with_exceptions:
                 timeout_excs = (
@@ -1969,6 +2050,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                 )
             self._set_force_context(reported_exc, mode)
             answered = self._show_last_arm_result()
+            self._reconcile_force_arm_alert_on_last_result(answered)
             self._fire_arming_exception_event(reported_exc, mode)
             self.async_write_ha_state()
             if answered:
@@ -1990,6 +2072,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             if first_exc is not None and self._last_arm_result is pre_force_result:
                 self._set_force_context(first_exc, mode)
                 answered = self._show_last_arm_result()
+                self._reconcile_force_arm_alert_on_last_result(answered)
                 _LOGGER.error(
                     "Arm failed for %s: %s", self.installation.number, err.log_detail()
                 )
@@ -2008,8 +2091,15 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     rejection_time=first_rejection_time,
                 )
             elif first_exc is not None:
+                assert target is not None
                 await self._async_report_partial_auto_force_failure(
-                    first_exc, mode, err, user_context, first_rejection_time
+                    first_exc,
+                    mode,
+                    err,
+                    user_context,
+                    first_rejection_time,
+                    target=target,
+                    before=before_state,
                 )
             else:
                 answered = self._show_last_arm_result()
@@ -2017,15 +2107,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     "Arm failed for %s: %s", self.installation.number, err.log_detail()
                 )
                 self._handle_arm_disarm_error(err, "arm_failed")
-                if (
-                    answered
-                    and self._last_arm_result is not None
-                    and is_proto_letter(self._last_arm_result.protom_response)
-                    and self._last_arm_result.protom_response != PROTO_DISARMED
-                ):
-                    self._dismiss_force_arm_alert(
-                        dismiss_persistent=True, clear_provisional=True
-                    )
+                self._reconcile_force_arm_alert_on_last_result(answered)
                 self.async_write_ha_state()
                 if answered:
                     await self.coordinator.async_request_refresh()
@@ -2034,6 +2116,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             if first_exc is not None and self._last_arm_result is pre_force_result:
                 self._set_force_context(first_exc, mode)
                 answered = self._show_last_arm_result()
+                self._reconcile_force_arm_alert_on_last_result(answered)
                 self._fire_arming_exception_event(first_exc, mode)
                 self.async_write_ha_state()
                 if answered:
@@ -2048,11 +2131,19 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
                     rejection_time=first_rejection_time,
                 )
             elif first_exc is not None:
+                assert target is not None
                 await self._async_report_partial_auto_force_failure(
-                    first_exc, mode, err, user_context, first_rejection_time
+                    first_exc,
+                    mode,
+                    err,
+                    user_context,
+                    first_rejection_time,
+                    target=target,
+                    before=before_state,
                 )
             else:
                 answered = self._show_last_arm_result()
+                self._reconcile_force_arm_alert_on_last_result(answered)
                 self.async_write_ha_state()
                 if answered:
                     await self.coordinator.async_request_refresh()
@@ -2067,6 +2158,9 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         err: VerisureOwaError | HomeAssistantError,
         user_context: Context | None,
         first_rejection_time: str | None,
+        *,
+        target: AlarmState,
+        before: AlarmState | None,
     ) -> None:
         """Report bypassed sensors when a forced first command succeeded and the next failed."""
         answered = self._show_last_arm_result()
@@ -2074,9 +2168,21 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         _LOGGER.error("Arm failed for %s: %s", self.installation.number, detail)
         if isinstance(err, VerisureOwaError):
             self._handle_arm_disarm_error(err, "arm_failed")
-        if answered:
+        notify_group = bool(self._config.get(CONF_NOTIFY_GROUP))
+        if self._notifications_enabled:
+            prior = self._get_force_arm_alert()
             self._dismiss_force_arm_alert(
-                dismiss_persistent=True, clear_provisional=True
+                dismiss_persistent=False,
+                clear_provisional=True,
+                clear_mobile=bool(
+                    prior is not None and prior.mobile_notified and not notify_group
+                ),
+            )
+        elif answered:
+            self._finish_force_arm_alert_after_command(
+                self._last_arm_result.protom_response
+                if self._last_arm_result is not None
+                else None
             )
         self._fire_arming_exception_event(first_exc, mode, auto_forced=True)
         self.async_write_ha_state()
@@ -2090,6 +2196,14 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
             rejection_time=first_rejection_time,
         )
         if self._notifications_enabled:
+            self.coordinator.force_arm_alert = ForceArmAlert(
+                target=target,
+                panel=self,
+                bypassed=list(first_exc.exceptions),
+                mobile_notified=notify_group,
+                kind="partial",
+                before=before,
+            )
             self._notify_force_armed(first_exc.exceptions, partial=True)
 
     async def _add_arm_failed_activity(
@@ -2437,7 +2551,7 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         )
         target_id = notification_id or (
             self._operation_unconfirmed_notification_id
-            if unconfirmed
+            if unconfirmed or partial
             else self._force_armed_notification_id
         )
         await self.hass.services.async_call(
@@ -2809,6 +2923,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
         If a service caller passes ``code`` explicitly (defence-in-depth for
         paranoid automations) we still validate it against the configured PIN.
         """
+        if self._read_only:
+            raise read_only_error(self.entity_id)
         if self._force_context is None:
             _LOGGER.warning(
                 "force_arm called for %s but no force context available",
@@ -2881,6 +2997,8 @@ class BaseVerisureOwaAlarmPanel(  # type: ignore[override]
     def supported_features(self) -> AlarmControlPanelEntityFeature:  # type: ignore[override]
         """Return the list of supported features."""
         features = AlarmControlPanelEntityFeature(0)
+        if self._read_only:
+            return features
         if AlarmControlPanelState.ARMED_HOME in self._command_map:
             features |= AlarmControlPanelEntityFeature.ARM_HOME
         if AlarmControlPanelState.ARMED_AWAY in self._command_map:

@@ -62,6 +62,7 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
+    ServiceValidationError,
     Unauthorized,
     UnknownUser,
 )
@@ -121,6 +122,7 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     CONF_MAP_VACATION,
     CONF_NOTIFY_GROUP,
     CONF_OPERATION_POLL_TIMEOUT,
+    CONF_READ_ONLY,
     CONF_REFRESH_TOKEN,
     CONF_UNSUPPORTED_COMMANDS,
     COUNTRY_CODES,
@@ -133,12 +135,14 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     DEFAULT_FORCE_ARM_NOTIFICATIONS,
     DEFAULT_LOCK_CODE_REQUIRED,
     DEFAULT_OPERATION_POLL_TIMEOUT,
+    DEFAULT_READ_ONLY,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MORE_INFO_BASE_URL,
     MORE_INFO_MODULE_URL,
     PANEL_OPTION_KEYS,
     PLATFORMS,
+    READ_ONLY_MODE_ERROR,
     SENTINEL_SERVICE_NAMES,
     SIGNAL_CAMERA_STATE,
 )
@@ -627,6 +631,7 @@ def _build_config_dict(entry: ConfigEntry) -> tuple[dict[str, Any], bool]:
     config[CONF_ENABLE_ACTIVITY_POLLING] = _opt(
         CONF_ENABLE_ACTIVITY_POLLING, DEFAULT_ENABLE_ACTIVITY_POLLING
     )
+    config[CONF_READ_ONLY] = bool(_opt(CONF_READ_ONLY, DEFAULT_READ_ONLY))
     config = add_device_information(config)
 
     # Read mapping config (options override data)
@@ -1460,6 +1465,9 @@ def _register_verisure_owa_entity_service(
     value of it, the first in sorted order runs the method and all of them get
     the call's context. Set it when several entities front the same physical
     thing and the method acts on that thing.
+
+    An entity of a read-only installation refusing the call does not stop the
+    others: every targeted entity runs, then the first refusal is raised.
     """
     if hass.services.has_service(ALIAS_DOMAIN, service_name):
         return
@@ -1482,6 +1490,7 @@ def _register_verisure_owa_entity_service(
                 )
         method_kwargs = remove_entity_service_fields(call)
         responses: dict[str, Any] = {}
+        read_only_refusal: ServiceValidationError | None = None
         groups: dict[Any, list[tuple[str, Any]]] = {}
         for eid in sorted(entity_ids):
             entity = component.get_entity(eid)
@@ -1511,9 +1520,21 @@ def _register_verisure_owa_entity_service(
             for _, entity in group:
                 entity.async_set_context(call.context)
             eid, entity = group[0]
-            result = await getattr(entity, method_name)(**method_kwargs)
+            try:
+                result = await getattr(entity, method_name)(**method_kwargs)
+            except ServiceValidationError as err:
+                if not (
+                    err.translation_domain == DOMAIN
+                    and err.translation_key == READ_ONLY_MODE_ERROR
+                ):
+                    raise
+                if read_only_refusal is None:
+                    read_only_refusal = err
+                continue
             if supports_response == SupportsResponse.ONLY:
                 responses[eid] = result
+        if read_only_refusal is not None:
+            raise read_only_refusal
         return responses if supports_response == SupportsResponse.ONLY else None
 
     hass.services.async_register(
@@ -1878,6 +1899,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         lock_coord: LockCoordinator | None = None
         activity_coord: ActivityCoordinator | None = None
 
+        # Read-only mode is held per installation on the shared client, for
+        # as long as any entry asks for it, so a second entry for the same
+        # installation cannot lift it. Drop any hold this entry still has
+        # first: a setup that failed after taking one is never unloaded. An
+        # older entry without CONF_INSTALLATION covers every installation.
+        client.client.release_read_only(entry.entry_id)
+        if config[CONF_READ_ONLY]:
+            for device in devices:
+                client.client.set_read_only(
+                    device.installation.number, True, owner=entry.entry_id
+                )
+
         # Use the first installation for shared coordinators.
         # (Each config entry is scoped to one installation via CONF_INSTALLATION.)
         if devices:
@@ -2052,8 +2085,13 @@ def _release_shared_session(
     hit the xSRefreshLogin 'fr' crash (issue #557) on its next restart. When
     only config flows hold it, detach the hub, so the next entry set up on it
     attaches itself.
+
+    The entry's read-only holds on the hub's client go with it, on every path
+    that lets go: an unload, and the clean-up of an entry whose setup failed
+    when it is disabled, deleted or moved to another account.
     """
     session = sessions[username]
+    session["hub"].client.release_read_only(leaving.entry_id)
     # An entry that never took a hold leaves the holders alone. Counting
     # the leaver out regardless would pop the session out from under a
     # co-tenant that is still using it.

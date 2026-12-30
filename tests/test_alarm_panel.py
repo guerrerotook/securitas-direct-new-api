@@ -5361,25 +5361,24 @@ class TestServerSideAutoForceArm:
         for coro in tasks:
             await coro
 
-        assert alarm.coordinator.force_arm_alert is None
-        dismissed_persistent = [
-            c.kwargs["service_data"]
-            for c in alarm.hass.services.async_call.await_args_list
-            if c.kwargs.get("domain") == "persistent_notification"
-            and c.kwargs.get("service") == "dismiss"
-        ]
+        assert alarm.coordinator.force_arm_alert is not None
+        assert alarm.coordinator.force_arm_alert.kind == "partial"
         created_persistent = [
             c.kwargs["service_data"]
             for c in alarm.hass.services.async_call.await_args_list
             if c.kwargs.get("domain") == "persistent_notification"
             and c.kwargs.get("service") == "create"
         ]
-        assert dismissed_persistent == [
-            {"notification_id": f"{DOMAIN}.operation_unconfirmed_123456"}
+        dismissed_persistent = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
         ]
+        assert dismissed_persistent == []
         assert any(
             c["title"] == "Verisure: Alarm partly armed"
-            and c["notification_id"] == f"{DOMAIN}.force_armed_123456"
+            and c["notification_id"] == f"{DOMAIN}.operation_unconfirmed_123456"
             for c in created_persistent
         )
 
@@ -5444,6 +5443,831 @@ class TestServerSideAutoForceArm:
         assert dismissed_persistent == [
             {"notification_id": f"{DOMAIN}.operation_unconfirmed_123456"}
         ]
+
+    @pytest.mark.parametrize("action", ["arm", "disarm"])
+    async def test_partial_auto_force_failure_records_alert_and_clears_on_later_arm_or_disarm(
+        self, action
+    ):
+        """Partial auto-force failure uses operation_unconfirmed id and clears on later arm/disarm."""
+        from custom_components.securitas.verisure_owa_api.exceptions import (
+            APIResponseError,
+        )
+
+        config = {
+            **PERI_DEFAULTS,
+            "scan_interval": 120,
+            "force_arm_notifications": True,
+            "auto_force_arm": True,
+            "auto_force_arm_active": {"123456": True},
+            "notify_group": "mobiles",
+        }
+        alarm = make_alarm(config=config, has_peri=True)
+        alarm.hass.services.async_call = AsyncMock()
+        alarm._state = AlarmControlPanelState.DISARMED
+        alarm._last_state = AlarmControlPanelState.DISARMED
+        alarm._last_proto_code = "D"
+        alarm.coordinator.record_confirmed_proto_code("D")
+        alarm._resolver.mark_unsupported("ARMINTEXT1")
+        alarm._resolver.mark_unsupported("ARM1PERI1")
+        tasks = []
+        alarm.hass.async_create_task = MagicMock(side_effect=tasks.append)
+
+        async def arm_side_effect(
+            installation, command, *, on_start=None, poll_timeout=None, **kwargs
+        ):
+            if command == "ARM1" and not kwargs:
+                raise ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                )
+            if command == "ARM1":
+                return OperationStatus(
+                    operation_status="OK",
+                    message="",
+                    status="",
+                    installation_number="123456",
+                    protom_response="T",
+                    protom_response_date="",
+                )
+            raise APIResponseError("peri failed", http_status=500)
+
+        alarm.client.arm_alarm = AsyncMock(side_effect=arm_side_effect)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        for coro in tasks:
+            await coro
+
+        assert alarm.coordinator.force_arm_alert is not None
+        assert alarm.coordinator.force_arm_alert.kind == "partial"
+        created_persistent = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "create"
+        ]
+        created_mobile = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "notify"
+            and c.kwargs.get("service") == "mobiles"
+        ]
+        assert any(
+            c["title"] == "Verisure: Alarm partly armed"
+            and c["notification_id"] == f"{DOMAIN}.operation_unconfirmed_123456"
+            for c in created_persistent
+        )
+        assert any(
+            c["title"] == "Verisure: Alarm partly armed"
+            and c["data"]["tag"] == f"{DOMAIN}.operation_unconfirmed_123456"
+            for c in created_mobile
+        )
+
+        tasks.clear()
+        alarm.hass.services.async_call.reset_mock()
+        alarm.client.arm_alarm = AsyncMock(
+            return_value=OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="A",
+                protom_response_date="",
+            )
+        )
+        alarm.client.disarm_alarm = AsyncMock(
+            return_value=OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="D",
+                protom_response_date="",
+            )
+        )
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            if action == "arm":
+                await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+            else:
+                await alarm.async_alarm_disarm()
+        for coro in tasks:
+            await coro
+
+        assert alarm.coordinator.force_arm_alert is None
+        dismissed_persistent = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
+        ]
+        cleared_mobile = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "notify"
+            and c.kwargs.get("service") == "mobiles"
+        ]
+        assert dismissed_persistent == [
+            {"notification_id": f"{DOMAIN}.operation_unconfirmed_123456"}
+        ]
+        assert cleared_mobile == [
+            {
+                "message": "clear_notification",
+                "data": {"tag": f"{DOMAIN}.operation_unconfirmed_123456"},
+            }
+        ]
+
+    async def test_arming_perimeter_preserves_interior_not_armed_alert(self):
+        """Arming Perimeter after Interior failed must keep Interior's 'Alarm not armed' alert."""
+        from custom_components.securitas.coordinators import AlarmStatusData
+
+        main = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        main.coordinator.has_peri = True
+        main._config["notify_group"] = "mobiles"
+        interior = _sub_panel_sharing(main, InteriorVerisureOwaAlarmPanel)
+        perimeter = _sub_panel_sharing(main, PerimeterVerisureOwaAlarmPanel)
+        for panel in (interior, perimeter):
+            panel._config = main._config
+            panel._auto_force_active = True
+            panel._last_proto_code = "D"
+            panel._state = AlarmControlPanelState.DISARMED
+            panel._last_state = AlarmControlPanelState.DISARMED
+        main.coordinator.record_confirmed_proto_code("D")
+        main.hass.data = {
+            DOMAIN: {
+                "entry-1": {
+                    "combined_alarm_panels": {"123456": main},
+                    "axis_alarm_panels": {
+                        "123456": {"interior": interior, "perimeter": perimeter}
+                    },
+                }
+            }
+        }
+        interior.client.arm_alarm = AsyncMock(
+            side_effect=[
+                ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                ),
+                OperationTimeoutError("not confirmed"),
+            ]
+        )
+        tasks = []
+        main.hass.async_create_task = MagicMock(side_effect=tasks.append)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await interior.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        main.coordinator.record_confirmed_proto_code("D")
+        interior._update_from_coordinator(
+            AlarmStatusData(
+                status=SStatus(status="D", timestamp_update="1", wifi_connected=False),
+                protom_response="D",
+            )
+        )
+        for coro in tasks:
+            await coro
+        assert main.coordinator.force_arm_alert is not None
+        assert main.coordinator.force_arm_alert.kind == "not_armed"
+
+        tasks.clear()
+        main.hass.services.async_call.reset_mock()
+        perimeter.client.arm_alarm = AsyncMock(
+            return_value=OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="E",
+                protom_response_date="",
+            )
+        )
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await perimeter.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        for coro in tasks:
+            await coro
+
+        assert main.coordinator.force_arm_alert is not None
+        assert main.coordinator.force_arm_alert.kind == "not_armed"
+        dismissed = [
+            c.kwargs["service_data"]
+            for c in main.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
+        ]
+        assert dismissed == []
+
+    async def test_arming_perimeter_before_poll_preserves_interior_not_armed_alert(
+        self,
+    ):
+        """Arming Perimeter before poll when panel reports 'D' keeps Interior's 'Alarm not armed'."""
+        main = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        main.coordinator.has_peri = True
+        main._config["notify_group"] = "mobiles"
+        interior = _sub_panel_sharing(main, InteriorVerisureOwaAlarmPanel)
+        perimeter = _sub_panel_sharing(main, PerimeterVerisureOwaAlarmPanel)
+        for panel in (interior, perimeter):
+            panel._config = main._config
+            panel._auto_force_active = True
+            panel._last_proto_code = "D"
+            panel._state = AlarmControlPanelState.DISARMED
+            panel._last_state = AlarmControlPanelState.DISARMED
+        main.coordinator.record_confirmed_proto_code("D")
+        main.hass.data = {
+            DOMAIN: {
+                "entry-1": {
+                    "combined_alarm_panels": {"123456": main},
+                    "axis_alarm_panels": {
+                        "123456": {"interior": interior, "perimeter": perimeter}
+                    },
+                }
+            }
+        }
+        interior.client.arm_alarm = AsyncMock(
+            side_effect=[
+                ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                ),
+                OperationTimeoutError("not confirmed"),
+            ]
+        )
+        tasks = []
+        main.hass.async_create_task = MagicMock(side_effect=tasks.append)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await interior.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        for coro in tasks:
+            await coro
+        tasks.clear()
+        main.hass.services.async_call.reset_mock()
+
+        perimeter.client.refresh_alarm_status = AsyncMock(
+            return_value=OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="D",
+                protom_response_date="",
+            )
+        )
+        perimeter.client.arm_alarm = AsyncMock(
+            return_value=OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="E",
+                protom_response_date="",
+            )
+        )
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await perimeter.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        for coro in tasks:
+            await coro
+
+        assert main.coordinator.force_arm_alert is not None
+        assert main.coordinator.force_arm_alert.kind == "not_armed"
+        created_persistent = [
+            c.kwargs["service_data"]
+            for c in main.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "create"
+        ]
+        dismissed_persistent = [
+            c.kwargs["service_data"]
+            for c in main.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
+        ]
+        assert any(
+            c["title"] == "Verisure: Alarm not armed" for c in created_persistent
+        )
+        assert dismissed_persistent == []
+
+    async def test_disarming_perimeter_reconciles_interior_unconfirmed_force_arm_to_force_armed(
+        self,
+    ):
+        """Disarming Perimeter returning 'T' reconciles Interior's unconfirmed force-arm."""
+        main = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        main.coordinator.has_peri = True
+        main._config["notify_group"] = "mobiles"
+        interior = _sub_panel_sharing(main, InteriorVerisureOwaAlarmPanel)
+        perimeter = _sub_panel_sharing(main, PerimeterVerisureOwaAlarmPanel)
+        for panel in (interior, perimeter):
+            panel._config = main._config
+            panel._auto_force_active = True
+            panel._last_proto_code = "E"
+        interior._state = AlarmControlPanelState.DISARMED
+        interior._last_state = AlarmControlPanelState.DISARMED
+        perimeter._state = AlarmControlPanelState.ARMED_AWAY
+        perimeter._last_state = AlarmControlPanelState.ARMED_AWAY
+        main.coordinator.record_confirmed_proto_code("E")
+        main.hass.data = {
+            DOMAIN: {
+                "entry-1": {
+                    "combined_alarm_panels": {"123456": main},
+                    "axis_alarm_panels": {
+                        "123456": {"interior": interior, "perimeter": perimeter}
+                    },
+                }
+            }
+        }
+        interior.client.arm_alarm = AsyncMock(
+            side_effect=[
+                ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                ),
+                OperationTimeoutError("not confirmed"),
+            ]
+        )
+        tasks = []
+        main.hass.async_create_task = MagicMock(side_effect=tasks.append)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await interior.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        for coro in tasks:
+            await coro
+        tasks.clear()
+        main.hass.services.async_call.reset_mock()
+
+        perimeter.client.disarm_alarm = AsyncMock(
+            return_value=OperationStatus(
+                operation_status="OK",
+                message="",
+                status="",
+                installation_number="123456",
+                protom_response="T",
+                protom_response_date="",
+            )
+        )
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await perimeter.async_alarm_disarm()
+        for coro in tasks:
+            await coro
+
+        assert main.coordinator.force_arm_alert is None
+        created_persistent = [
+            c.kwargs["service_data"]
+            for c in main.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "create"
+        ]
+        dismissed_persistent = [
+            c.kwargs["service_data"]
+            for c in main.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
+        ]
+        assert any(
+            c["title"] == "Verisure: Alarm force-armed" and "Window" in c["message"]
+            for c in created_persistent
+        )
+        assert dismissed_persistent == [
+            {"notification_id": f"{DOMAIN}.operation_unconfirmed_123456"}
+        ]
+
+    async def test_partial_disarm_timeout_clears_covering_force_arm_alert(self):
+        """A lock partial disarm timeout clears alerts for covered axes, not unrelated axes."""
+        from custom_components.securitas.coordinators import AlarmStatusData
+
+        main = self._make_panel(gate_enabled=True, active=True, allow_forcing=True)
+        main.coordinator.has_peri = True
+        main._config["notify_group"] = "mobiles"
+        interior = _sub_panel_sharing(main, InteriorVerisureOwaAlarmPanel)
+        perimeter = _sub_panel_sharing(main, PerimeterVerisureOwaAlarmPanel)
+        for panel in (interior, perimeter):
+            panel._config = main._config
+            panel._auto_force_active = True
+            panel._last_proto_code = "D"
+            panel._state = AlarmControlPanelState.DISARMED
+            panel._last_state = AlarmControlPanelState.DISARMED
+        main.coordinator.record_confirmed_proto_code("D")
+        main.hass.data = {
+            DOMAIN: {
+                "entry-1": {
+                    "combined_alarm_panels": {"123456": main},
+                    "axis_alarm_panels": {
+                        "123456": {"interior": interior, "perimeter": perimeter}
+                    },
+                }
+            }
+        }
+        interior.client.arm_alarm = AsyncMock(
+            side_effect=[
+                ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                ),
+                OperationTimeoutError("not confirmed"),
+            ]
+        )
+        tasks = []
+        main.hass.async_create_task = MagicMock(side_effect=tasks.append)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await interior.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        for coro in tasks:
+            await coro
+        tasks.clear()
+        main.hass.services.async_call.reset_mock()
+
+        # Non-covering partial disarm timeout (perimeter) must preserve interior's alert.
+        main.client.disarm_alarm = AsyncMock(
+            side_effect=OperationTimeoutError("peri disarm timed out")
+        )
+        await main.execute_partial_disarm(["perimeter"])
+        for coro in tasks:
+            await coro
+        assert main.coordinator.force_arm_alert is not None
+        assert main.coordinator.force_arm_alert.kind == "unconfirmed"
+
+        # Covering partial disarm timeout (interior) must clear it before 'D' arrives.
+        main.client.disarm_alarm = AsyncMock(
+            side_effect=OperationTimeoutError("int disarm timed out")
+        )
+        await main.execute_partial_disarm(["interior"])
+        interior._update_from_coordinator(
+            AlarmStatusData(
+                status=SStatus(status="D", timestamp_update="1", wifi_connected=False),
+                protom_response="D",
+            )
+        )
+        for coro in tasks:
+            await coro
+
+        assert main.coordinator.force_arm_alert is None
+        created_persistent = [
+            c.kwargs["service_data"]
+            for c in main.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "create"
+        ]
+        dismissed_persistent = [
+            c.kwargs["service_data"]
+            for c in main.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
+        ]
+        cleared_mobile = [
+            c.kwargs["service_data"]
+            for c in main.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "notify"
+            and c.kwargs.get("service") == "mobiles"
+        ]
+        assert created_persistent == []
+        assert dismissed_persistent == [
+            {"notification_id": f"{DOMAIN}.operation_unconfirmed_123456"}
+        ]
+        assert cleared_mobile == [
+            {
+                "message": "clear_notification",
+                "data": {"tag": f"{DOMAIN}.operation_unconfirmed_123456"},
+            }
+        ]
+
+    async def test_not_armed_alert_dismissed_when_later_poll_reports_armed(self):
+        """A 'not_armed' alert is dismissed when a later poll reports the panel armed."""
+        from custom_components.securitas.coordinators import AlarmStatusData
+
+        alarm = self._make_panel(
+            gate_enabled=True,
+            active=True,
+            allow_forcing=True,
+            retry_raises=OperationTimeoutError("not confirmed"),
+        )
+        alarm._config["notify_group"] = "mobiles"
+        tasks = []
+        alarm.hass.async_create_task = MagicMock(side_effect=tasks.append)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        alarm._update_from_coordinator(
+            AlarmStatusData(
+                status=SStatus(status="D", timestamp_update="1", wifi_connected=False),
+                protom_response="D",
+            )
+        )
+        for coro in tasks:
+            await coro
+        assert alarm.coordinator.force_arm_alert is not None
+        assert alarm.coordinator.force_arm_alert.kind == "not_armed"
+
+        tasks.clear()
+        alarm.hass.services.async_call.reset_mock()
+        alarm._update_from_coordinator(
+            AlarmStatusData(
+                status=SStatus(status="T", timestamp_update="2", wifi_connected=False),
+                protom_response="T",
+            )
+        )
+        for coro in tasks:
+            await coro
+
+        assert alarm.coordinator.force_arm_alert is None
+        dismissed_persistent = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
+        ]
+        cleared_mobile = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "notify"
+            and c.kwargs.get("service") == "mobiles"
+        ]
+        assert dismissed_persistent == [
+            {"notification_id": f"{DOMAIN}.operation_unconfirmed_123456"}
+        ]
+        assert cleared_mobile == [
+            {
+                "message": "clear_notification",
+                "data": {"tag": f"{DOMAIN}.operation_unconfirmed_123456"},
+            }
+        ]
+
+    async def test_partial_alert_dismissed_when_later_poll_reports_disarmed(self):
+        """A 'partial' alert stays on repeat 'T' and clears when a later poll reports 'D'."""
+        from custom_components.securitas.coordinators import AlarmStatusData
+
+        config = {
+            **PERI_DEFAULTS,
+            "scan_interval": 120,
+            "force_arm_notifications": True,
+            "auto_force_arm": True,
+            "auto_force_arm_active": {"123456": True},
+            "notify_group": "mobiles",
+        }
+        alarm = make_alarm(config=config, has_peri=True)
+        alarm.hass.services.async_call = AsyncMock()
+        alarm._state = AlarmControlPanelState.DISARMED
+        alarm._last_state = AlarmControlPanelState.DISARMED
+        alarm._last_proto_code = "D"
+        alarm.coordinator.record_confirmed_proto_code("D")
+        alarm.client.arm_alarm = AsyncMock(
+            side_effect=[
+                ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                ),
+                OperationTimeoutError("not confirmed"),
+            ]
+        )
+        tasks = []
+        alarm.hass.async_create_task = MagicMock(side_effect=tasks.append)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        alarm._update_from_coordinator(
+            AlarmStatusData(
+                status=SStatus(status="T", timestamp_update="1", wifi_connected=False),
+                protom_response="T",
+            )
+        )
+        for coro in tasks:
+            await coro
+        assert alarm.coordinator.force_arm_alert is not None
+        assert alarm.coordinator.force_arm_alert.kind == "partial"
+
+        # Repeat 'T' must keep the partial alert up.
+        tasks.clear()
+        alarm.hass.services.async_call.reset_mock()
+        alarm._update_from_coordinator(
+            AlarmStatusData(
+                status=SStatus(status="T", timestamp_update="2", wifi_connected=False),
+                protom_response="T",
+            )
+        )
+        for coro in tasks:
+            await coro
+        assert alarm.coordinator.force_arm_alert is not None
+        assert alarm.coordinator.force_arm_alert.kind == "partial"
+        assert alarm.hass.services.async_call.await_count == 0
+
+        # Subsequent 'D' must dismiss it on HA and mobile.
+        tasks.clear()
+        alarm._update_from_coordinator(
+            AlarmStatusData(
+                status=SStatus(status="D", timestamp_update="3", wifi_connected=False),
+                protom_response="D",
+            )
+        )
+        for coro in tasks:
+            await coro
+        assert alarm.coordinator.force_arm_alert is None
+        dismissed_persistent = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
+        ]
+        cleared_mobile = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "notify"
+            and c.kwargs.get("service") == "mobiles"
+        ]
+        assert dismissed_persistent == [
+            {"notification_id": f"{DOMAIN}.operation_unconfirmed_123456"}
+        ]
+        assert cleared_mobile == [
+            {
+                "message": "clear_notification",
+                "data": {"tag": f"{DOMAIN}.operation_unconfirmed_123456"},
+            }
+        ]
+
+    @pytest.mark.parametrize("second_err", ["exception", "bad_request"])
+    async def test_not_armed_alert_cleared_when_new_arm_reaches_T_then_hits_exception_or_400(
+        self, second_err
+    ):
+        """A new arm reaching 'T' then failing on PERI1 clears an earlier 'Alarm not armed' alert."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        from custom_components.securitas.coordinators import ForceArmAlert
+        from custom_components.securitas.verisure_owa_api.command_resolver import (
+            AlarmState,
+            InteriorMode,
+            PerimeterMode,
+        )
+        from custom_components.securitas.verisure_owa_api.exceptions import (
+            APIResponseError,
+        )
+
+        config = {
+            **PERI_DEFAULTS,
+            "scan_interval": 120,
+            "force_arm_notifications": True,
+            "auto_force_arm": True,
+            "auto_force_arm_active": {"123456": True},
+            "notify_group": "mobiles",
+        }
+        alarm = make_alarm(config=config, has_peri=True)
+        alarm.hass.services.async_call = AsyncMock()
+        alarm._state = AlarmControlPanelState.DISARMED
+        alarm._last_state = AlarmControlPanelState.DISARMED
+        alarm._last_proto_code = "D"
+        alarm.coordinator.record_confirmed_proto_code("D")
+        alarm._resolver.mark_unsupported("ARMINTEXT1")
+        alarm._resolver.mark_unsupported("ARM1PERI1")
+        alarm.coordinator.force_arm_alert = ForceArmAlert(
+            target=AlarmState(interior=InteriorMode.TOTAL, perimeter=PerimeterMode.ON),
+            panel=alarm,
+            bypassed=[{"status": "0", "deviceType": "MG", "alias": "Old"}],
+            mobile_notified=True,
+            kind="not_armed",
+        )
+        tasks = []
+        alarm.hass.async_create_task = MagicMock(side_effect=tasks.append)
+
+        async def arm_side_effect(
+            installation, command, *, on_start=None, poll_timeout=None, **kwargs
+        ):
+            if command == "ARM1":
+                return OperationStatus(
+                    operation_status="OK",
+                    message="",
+                    status="",
+                    installation_number="123456",
+                    protom_response="T",
+                    protom_response_date="",
+                )
+            if second_err == "exception":
+                raise ArmingExceptionError(
+                    "ref-2",
+                    "suid-2",
+                    [{"status": "0", "deviceType": "MG", "alias": "Garden"}],
+                    allow_forcing=True,
+                )
+            raise APIResponseError("bad request", http_status=400)
+
+        alarm.client.arm_alarm = AsyncMock(side_effect=arm_side_effect)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            if second_err == "bad_request":
+                with pytest.raises(HomeAssistantError):
+                    await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+            else:
+                await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        for coro in tasks:
+            await coro
+
+        assert alarm.coordinator.force_arm_alert is None
+        dismissed_persistent = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "dismiss"
+        ]
+        assert dismissed_persistent == [
+            {"notification_id": f"{DOMAIN}.operation_unconfirmed_123456"}
+        ]
+
+    async def test_forced_away_timeout_staying_at_perimeter_E_reports_not_armed_not_partial(
+        self,
+    ):
+        """Forced Away timeout staying at pre-existing 'E' reports 'not armed', not 'partly armed'."""
+        from custom_components.securitas.coordinators import AlarmStatusData
+
+        config = {
+            **PERI_DEFAULTS,
+            "scan_interval": 120,
+            "force_arm_notifications": True,
+            "auto_force_arm": True,
+            "auto_force_arm_active": {"123456": True},
+            "notify_group": "mobiles",
+        }
+        alarm = make_alarm(config=config, has_peri=True)
+        alarm.hass.services.async_call = AsyncMock()
+        alarm._state = AlarmControlPanelState.ARMED_NIGHT
+        alarm._last_state = AlarmControlPanelState.ARMED_NIGHT
+        alarm._last_proto_code = "E"
+        alarm.coordinator.record_confirmed_proto_code("E")
+        alarm.client.arm_alarm = AsyncMock(
+            side_effect=[
+                ArmingExceptionError(
+                    "ref-1",
+                    "suid-1",
+                    [{"status": "0", "deviceType": "MG", "alias": "Window"}],
+                    allow_forcing=True,
+                ),
+                OperationTimeoutError("not confirmed"),
+            ]
+        )
+        tasks = []
+        alarm.hass.async_create_task = MagicMock(side_effect=tasks.append)
+        with patch(
+            "custom_components.securitas.alarm_control_panel._base.inject_ha_event",
+            new=AsyncMock(),
+        ):
+            await alarm.set_arm_state(AlarmControlPanelState.ARMED_AWAY)
+        alarm._update_from_coordinator(
+            AlarmStatusData(
+                status=SStatus(status="E", timestamp_update="1", wifi_connected=False),
+                protom_response="E",
+            )
+        )
+        for coro in tasks:
+            await coro
+
+        assert alarm.coordinator.force_arm_alert is not None
+        assert alarm.coordinator.force_arm_alert.kind == "not_armed"
+        created_persistent = [
+            c.kwargs["service_data"]
+            for c in alarm.hass.services.async_call.await_args_list
+            if c.kwargs.get("domain") == "persistent_notification"
+            and c.kwargs.get("service") == "create"
+        ]
+        assert any(
+            c["title"] == "Verisure: Alarm not armed" for c in created_persistent
+        )
+        assert all(
+            c["title"] != "Verisure: Alarm partly armed"
+            and "Window" not in c.get("message", "")
+            for c in created_persistent
+            if c["title"] != "Verisure: Force-arm not confirmed"
+        )
 
     async def test_auto_force_retry_refused_injects_auto_forced_and_rejection_time(
         self,

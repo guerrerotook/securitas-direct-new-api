@@ -35,6 +35,7 @@ EXPECTED_INTEGRATION_FILES = frozenset(
         "test_ipv4_first.py",
         "test_migrate_unique_ids.py",
         "test_orphan_directory_repair.py",
+        "test_read_only_entities.py",
         "test_services.py",
     }
 )

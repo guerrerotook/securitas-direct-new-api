@@ -38,6 +38,7 @@ from ..verisure_owa_api.command_resolver import (
     InteriorMode,
     PerimeterMode,
 )
+from ..verisure_owa_api.exceptions import OperationTimeoutError
 from ._base import (
     BaseVerisureOwaAlarmPanel,
     _modelled_state,
@@ -111,6 +112,12 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
         reset, or an unconfirmed answer), every requested circuit is disarmed
         unconditionally rather than skipped, which would leave the door
         unlocked over an armed alarm (#550).
+
+        In read-only mode it sends nothing: it returns None when the known
+        state shows none of ``circuits`` armed, and False when one is armed or
+        the state is not known. The caller may be a lock in another entry for
+        the same installation, which finds this panel through
+        ``main_panel_for()``.
         """
         if not circuits:
             return None
@@ -128,6 +135,8 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
             if not circuits:
                 return None
             target = build_partial_disarm_target(current, circuits)
+        if self._read_only:
+            return False
         affected = [self, *self._affected_axis_subpanels(circuits)]
 
         # pylint: disable=protected-access
@@ -144,11 +153,19 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
                 result = await self._disarm_circuits_unconditional(set(circuits))
             for entity in affected:
                 entity.update_status_alarm(result)
-            self._dismiss_force_arm_alert(  # type: ignore[attr-defined]
-                dismiss_persistent=True, clear_provisional=True
+            self._finish_force_arm_alert_after_command(  # type: ignore[attr-defined]
+                result.protom_response, axes=frozenset(circuits)
             )
             ok = True
         except (VerisureOwaError, HomeAssistantError) as err:
+            if isinstance(err, OperationTimeoutError):
+                alert = self._get_force_arm_alert()  # type: ignore[attr-defined]
+                if alert is not None and self._axes_cover_alert(  # type: ignore[attr-defined]
+                    frozenset(circuits), alert
+                ):
+                    self._dismiss_force_arm_alert(  # type: ignore[attr-defined]
+                        dismiss_persistent=True, clear_provisional=True
+                    )
             # VerisureOwaError includes OperationTimeoutError (command accepted
             # but the confirmation poll didn't resolve): it is rolled back in
             # the `finally` below — unlike the user-facing arm/disarm paths,
@@ -345,14 +362,29 @@ class _AxisSubPanelMixin:
         )
         self._state = self._extract_state(joint)  # type: ignore[attr-defined]
 
-    def _classify_target_in(self, target: AlarmState, reported: AlarmState) -> str:
+    def _alert_axes(self, target: AlarmState) -> frozenset[str]:
+        """A sub-panel's force-arm alert covers only its own axis."""
+        del target
+        return frozenset({self._AXIS})
+
+    def _command_axes(self) -> frozenset[str]:
+        """A sub-panel's command covers only its own axis."""
+        return frozenset({self._AXIS})
+
+    def _classify_target_in(
+        self,
+        target: AlarmState,
+        reported: AlarmState,
+        before: AlarmState | None = None,
+    ) -> str:
         """Classify whether this sub-panel's own axis reached ``target``."""
         field, off, _armed = _AXIS_FIELDS[self._AXIS]
         got = getattr(reported, field)
         want = getattr(target, field)
         if got == want:
             return "armed"
-        if got != off:
+        prev = None if before is None else getattr(before, field)
+        if got != off and (prev is None or got != prev):
             return "partial"
         return "not_armed"
 
@@ -425,6 +457,8 @@ class InteriorVerisureOwaAlarmPanel(_AxisSubPanelMixin, BaseVerisureOwaAlarmPane
         the rejection set is hydrated from persisted state on setup so a
         mode disabled once stays disabled across HA restarts.
         """
+        if self._read_only:
+            return AlarmControlPanelEntityFeature(0)
         features = AlarmControlPanelEntityFeature(0)
         if self._resolver.can_reach_interior(InteriorMode.DAY):
             features |= AlarmControlPanelEntityFeature.ARM_HOME
@@ -495,6 +529,8 @@ class PerimeterVerisureOwaAlarmPanel(_AxisSubPanelMixin, BaseVerisureOwaAlarmPan
         sub-panel button unreachable — drop ``ARM_AWAY`` rather than keep
         showing a button that will fail.
         """
+        if self._read_only:
+            return AlarmControlPanelEntityFeature(0)
         if self._resolver.can_reach_perimeter(PerimeterMode.ON):
             return AlarmControlPanelEntityFeature.ARM_AWAY
         return AlarmControlPanelEntityFeature(0)
@@ -553,6 +589,8 @@ class AnnexVerisureOwaAlarmPanel(_AxisSubPanelMixin, BaseVerisureOwaAlarmPanel):
         unsupported. Mirrors the Perimeter sub-panel: annex is binary and
         ``ARMANNEX1`` is the only arm-annex wire command, so a panel
         rejection makes the button unreachable."""
+        if self._read_only:
+            return AlarmControlPanelEntityFeature(0)
         if self._resolver.can_reach_annex(AnnexMode.ON):
             return AlarmControlPanelEntityFeature.ARM_AWAY
         return AlarmControlPanelEntityFeature(0)
