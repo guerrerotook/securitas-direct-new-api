@@ -8,7 +8,8 @@ stamps.
 
 The JS copy of the first check (``tests-js/integration/card-cache-busting.test.js``)
 runs only in the path-filtered ``js-tests.yml`` workflow, which does not fire on
-a manifest-only version bump; this file runs in the unfiltered ``tests.yaml``.
+a manifest-only version bump; this file runs in ``tests.yaml``, which
+skips only documentation.
 """
 
 from __future__ import annotations

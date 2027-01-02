@@ -4,6 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+    # A pull request that changes only documentation has nothing to test.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+
+concurrency:
+  # A new push to a pull request replaces its running checks. Every other run gets
+  # a group of its own, so none is cancelled.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   lint:
