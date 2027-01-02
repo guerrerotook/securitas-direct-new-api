@@ -1189,7 +1189,7 @@ async def test_options_enabling_activity_polling_persists(hass):
 
 async def test_options_init_form_includes_read_only_toggle(hass):
     """The PIN section exposes the read-only mode toggle."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
@@ -1203,7 +1203,7 @@ async def test_options_init_form_includes_read_only_toggle(hass):
 
 async def test_options_enabling_read_only_persists(hass):
     """Enabling the toggle writes read_only=True to options."""
-    entry = MockConfigEntry(
+    entry = _make_current_entry(
         domain=DOMAIN,
         data=make_config_entry_data(),
         options={},
