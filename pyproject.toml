@@ -27,10 +27,10 @@ exclude_also = [
 ]
 
 [tool.ruff]
-# docs/ is prose: ruff 0.16 began formatting Python fenced in Markdown, which
-# only reflows the illustrative snippets there — not something we want ruff to
-# police. Its job here is the package and its tests.
-exclude = [".claude", "docs"]
+# Markdown is prose: ruff 0.16 began formatting Python fenced in it, which only
+# reflows illustrative snippets. CI also skips pull requests that change only
+# documentation, so a check on Markdown would first fail on main.
+exclude = [".claude", "*.md"]
 target-version = "py313"
 
 [tool.ruff.lint]

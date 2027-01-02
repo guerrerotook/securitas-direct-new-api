@@ -1078,7 +1078,7 @@ Periodic polling always uses the lightweight `xSStatus` (general status) endpoin
 
 ### Overview
 
-Tests run on every PR and every push to main via GitHub Actions, which fails the run below 90% combined coverage. See [CI workflow](#ci-workflow-githubworkflowstestsyaml) for the Python checks. Every PR and push to main also runs `validate.yaml` (HACS and hassfest) and `codeql-analysis.yml` (CodeQL, Python only), plus `js-tests.yml` (card lint and tests) when the cards, their tests or the JavaScript tooling change.
+Tests run via GitHub Actions on every push to main and every PR that changes more than documentation; the run fails below 90% combined coverage. See [CI workflow](#ci-workflow-githubworkflowstestsyaml) for the Python checks. Every PR and push to main also runs `validate.yaml` (HACS and hassfest) and `codeql-analysis.yml` (CodeQL, Python only), plus `js-tests.yml` (card lint and tests) when the cards, their tests or the JavaScript tooling change.
 
 ```bash
 # Run the full suite
@@ -1180,6 +1180,7 @@ tests/
 ├── test_models.py                  Pydantic domain models: null coercion, field mapping, enums
 ├── test_orphan_directory_repair.py Repairs issue for a leftover custom_components/verisure_owa/ folder
 ├── test_pin_crypto.py              PIN hashing and verification
+├── test_pre_push_hook.py           .githooks/pre-push: fast checks only, chosen by what the branch changes
 ├── test_read_only_entities.py      Read-only mode in the entities: no arm features, refused alarm, lock and capture actions
 ├── test_refresh_crash_behaviour.py Client handling of the xSRefreshLogin crash (#557)
 ├── test_refresh_diagnostics.py     Logging that tells apart the causes of the #557 crash
@@ -1285,7 +1286,7 @@ Key design choices:
 
 ### CI workflow (`.github/workflows/tests.yaml`)
 
-These jobs run in parallel on every PR and push to main:
+These jobs run in parallel on every push to main and on every PR, except one that changes only documentation (Markdown, `docs/` or `LICENSE`). The pre-push hook runs no tests. A new push to a PR cancels its earlier run.
 
 1. **Ruff lint & format** — `ruff check .` and `ruff format --check .`
 2. **Pyright** — `pyright custom_components/` for static type checking

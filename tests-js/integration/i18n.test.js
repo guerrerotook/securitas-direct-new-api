@@ -3,8 +3,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-// i18n a11y guard — runs in the pre-push hook (npm test) and the JS CI on every
-// card change. It scans the card render code for user-facing aria-label / title
+// i18n a11y guard — runs in the JS CI on every card change. It scans
+// the card render code for user-facing aria-label / title
 // values that are hardcoded English literals instead of localized (`${_t(...)}`)
 // or dynamic (`${...}`). Adding a hardcoded English aria-label/title fails here.
 //

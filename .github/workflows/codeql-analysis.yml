@@ -20,6 +20,12 @@ on:
   schedule:
     - cron: '23 23 * * 3'
 
+concurrency:
+  # A new push to a pull request replaces its running checks. Every other run gets
+  # a group of its own, so none is cancelled.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
     name: Analyze
