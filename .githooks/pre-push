@@ -23,7 +23,7 @@ need() { command -v "$1" >/dev/null 2>&1 || { fail "$1 not found — are you pus
 
 # --- Work out what the branch changes ---
 ZERO=0000000000000000000000000000000000000000
-# On a fork, `origin` is the fork and its main can be behind, so `upstream` comes first.
+# On a fork, `origin` is the fork and its main can be behind `upstream`'s, or ahead: use both.
 main_refs=""
 for ref in upstream/main origin/main; do
   if git rev-parse --verify --quiet "$ref" >/dev/null; then main_refs="${main_refs} ${ref}"; fi
@@ -44,8 +44,8 @@ if [ -z "$tip" ]; then
 fi
 # The branch's whole diff, not just this push's commits: after a rebase those include main's.
 # With no main to compare with, everything counts as changed.
-set -- $main_refs
-base="$(git merge-base "${1:-main}" "$tip" 2>/dev/null || git hash-object -t tree /dev/null)"
+# shellcheck disable=SC2086  # a list of refs
+base="$(git merge-base "$tip" $main_refs 2>/dev/null || git hash-object -t tree /dev/null)"
 range="${base}..${tip}"
 changed="$(git diff --name-only "$range")"
 echo "pre-push: $(printf '%s\n' "$changed" | grep -c . || true) changed file(s) in range $range"

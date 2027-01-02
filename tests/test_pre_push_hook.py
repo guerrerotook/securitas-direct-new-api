@@ -107,8 +107,8 @@ def _assert_nothing_slow(calls: str) -> None:
     ] == []
 
 
-def _assert_checked_since_upstream_main(repo: Repo, calls: str, branch: str) -> None:
-    base, tip = repo.git("rev-parse", "upstream/main", branch).stdout.split()
+def _assert_checked_since(ref: str, repo: Repo, calls: str, branch: str) -> None:
+    base, tip = repo.git("rev-parse", ref, branch).stdout.split()
     assert f"check_docs.py {base}..{tip}\n" in calls
 
 
@@ -149,12 +149,11 @@ def test_pushing_an_unchanged_branch_again_checks_nothing(repo: Repo) -> None:
 
 
 def test_without_a_main_to_compare_with_every_commit_is_checked(repo: Repo) -> None:
-    repo.git("switch", "-q", "-c", "fix/x")
     repo.commit(PYTHON_FILE)
     repo.commit("README.md")
-    for ref in ("remotes/upstream/main", "remotes/origin/main", "heads/main"):
-        repo.git("update-ref", "-d", f"refs/{ref}")
-    assert "ruff check" in repo.push("origin", "fix/x")
+    for remote in ("upstream", "origin"):
+        repo.git("update-ref", "-d", f"refs/remotes/{remote}/main")
+    assert "ruff check" in repo.push("origin", "main")
 
 
 def test_commits_already_on_main_are_not_checked_again(repo: Repo) -> None:
@@ -173,7 +172,19 @@ def test_new_branch_on_an_out_of_date_fork_checks_only_its_own_files(
     repo.commit("README.md")
     calls = repo.push("origin", "docs/x")
     assert "ruff check" not in calls
-    _assert_checked_since_upstream_main(repo, calls, "docs/x")
+    _assert_checked_since("upstream/main", repo, calls, "docs/x")
+
+
+def test_new_branch_with_an_out_of_date_upstream_checks_only_its_own_files(
+    repo: Repo,
+) -> None:
+    repo.commit(PYTHON_FILE)
+    repo.git("push", "-q", "--no-verify", "origin", "main")
+    repo.git("switch", "-q", "-c", "docs/x")
+    repo.commit("README.md")
+    calls = repo.push("origin", "docs/x")
+    assert "ruff check" not in calls
+    _assert_checked_since("origin/main", repo, calls, "docs/x")
 
 
 def test_rebased_branch_checks_only_its_own_files(repo: Repo) -> None:
@@ -186,4 +197,4 @@ def test_rebased_branch_checks_only_its_own_files(repo: Repo) -> None:
     repo.git("rebase", "-q", "main", "docs/x")
     calls = repo.push("--force", "origin", "docs/x")
     assert "ruff check" not in calls
-    _assert_checked_since_upstream_main(repo, calls, "docs/x")
+    _assert_checked_since("upstream/main", repo, calls, "docs/x")
