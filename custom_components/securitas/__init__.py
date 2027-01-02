@@ -34,6 +34,7 @@ except ImportError:
     from homeassistant.components.http import (
         StaticPathConfig,  # type: ignore[reportPrivateImportUsage]
     )
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     SOURCE_REAUTH,
@@ -62,7 +63,10 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
     ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
 )
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -94,6 +98,7 @@ from .const import (  # noqa: F401 — re-exported for backwards compatibility
     CHIP_CARD_URL,
     CONF_ADVANCED,
     CONF_AUTO_FORCE_ARM,
+    CONF_AUTO_FORCE_ARM_ACTIVE,
     CONF_CODE_ARM_REQUIRED,
     CONF_CODE_HASH,
     CONF_CODE_IS_NUMERIC,
@@ -635,6 +640,13 @@ def _build_config_dict(entry: ConfigEntry) -> tuple[dict[str, Any], bool]:
     config[CONF_MAP_NIGHT] = _opt(CONF_MAP_NIGHT)
     config[CONF_MAP_CUSTOM] = _opt(CONF_MAP_CUSTOM)
     config[CONF_MAP_VACATION] = _opt(CONF_MAP_VACATION)
+    _raw_auto_force_active = entry.data.get(CONF_AUTO_FORCE_ARM_ACTIVE, {})
+    if isinstance(_raw_auto_force_active, dict):
+        config[CONF_AUTO_FORCE_ARM_ACTIVE] = {
+            str(k): bool(v) for k, v in _raw_auto_force_active.items()
+        }
+    else:
+        config[CONF_AUTO_FORCE_ARM_ACTIVE] = {}
     # Runtime-learned unsupported commands (data-only — not user-editable).
     # Persisted shape is ``{<installation.number>: [<commands>...]}``; the
     # legacy v5.0.1-pre flat-list ``[<commands>...]`` is preserved verbatim
@@ -1423,24 +1435,6 @@ _ALIASED_SERVICES: tuple[tuple[str, SupportsResponse, dict[str, Any]], ...] = (
             "target": _entity_target("alarm_control_panel"),
         },
     ),
-    (
-        "suppress_arm_exception_prompt",
-        SupportsResponse.NONE,
-        {
-            "name": "Suppress arm-exception prompt",
-            "description": (
-                "Suppress the next 'force-arm required' prompt for this panel "
-                "and send a 'force-armed' confirmation instead. If no force-arm "
-                "follows within 15 seconds of the arm being blocked, the normal "
-                "arm-blocked notification is sent after all. Fired by the "
-                "auto-force-arm option (in the alarm's More Info dialog, the "
-                "Tile card or the alarm card) as it arms; not intended for "
-                "manual use."
-            ),
-            "fields": {},
-            "target": _entity_target("alarm_control_panel"),
-        },
-    ),
 )
 
 
@@ -1486,6 +1480,14 @@ def _register_verisure_owa_entity_service(
                 f"dispatch verisure_owa.{service_name}"
             )
         entity_ids = await _async_extract_service_entity_ids(call)
+        user = None
+        if call.context.user_id is not None:
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if user is None:
+                raise UnknownUser(
+                    context=call.context,
+                    permission=POLICY_CONTROL,
+                )
         method_kwargs = remove_entity_service_fields(call)
         responses: dict[str, Any] = {}
         read_only_refusal: ServiceValidationError | None = None
@@ -1494,6 +1496,14 @@ def _register_verisure_owa_entity_service(
             entity = component.get_entity(eid)
             if entity is None or getattr(entity, method_name, None) is None:
                 continue
+            if user is not None and not user.permissions.check_entity(
+                eid, POLICY_CONTROL
+            ):
+                raise Unauthorized(
+                    context=call.context,
+                    entity_id=eid,
+                    permission=POLICY_CONTROL,
+                )
             key = eid if once_per is None else getattr(entity, once_per)
             groups.setdefault(key, []).append((eid, entity))
         for group in groups.values():
@@ -1566,6 +1576,37 @@ _V5_ENTITY_SERVICES: tuple[dict[str, Any], ...] = (
                 "deprecated VerisureRefreshButton entity."
             ),
             "fields": {},
+            "target": _entity_target("alarm_control_panel"),
+        },
+    },
+    {
+        "service_name": "set_auto_force_arm",
+        "component_domain": "alarm_control_panel",
+        "method_name": "async_set_auto_force_arm",
+        "voluptuous_schema": vol.Schema(
+            {
+                vol.Required("enabled"): cv.boolean,
+            },
+            extra=vol.ALLOW_EXTRA,
+        ),
+        "schema": {
+            "name": "Set auto-force-arm",
+            "description": (
+                "Turn server-side auto-force-arm on or off for this installation. "
+                "When enabled in integration settings and turned on, blocked arms "
+                "from the dashboard, voice, or automations retry automatically with "
+                "force and send a confirmation listing every bypassed sensor."
+            ),
+            "fields": {
+                "enabled": {
+                    "name": "Enabled",
+                    "description": (
+                        "Whether blocked arms retry automatically with force."
+                    ),
+                    "required": True,
+                    "selector": {"boolean": {}},
+                },
+            },
             "target": _entity_target("alarm_control_panel"),
         },
     },

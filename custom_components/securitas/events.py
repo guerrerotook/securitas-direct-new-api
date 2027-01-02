@@ -124,6 +124,11 @@ def make_synthetic_event(
     exceptions: list[ActivityException] | None = None,
     id_signal: str | None = None,
     signal_type: str | int | None = None,
+    unconfirmed: bool = False,
+    auto_forced: bool = False,
+    rejection_time: str | None = None,
+    event_time: str | None = None,
+    unconfirmed_until: str | None = None,
 ) -> ActivityEvent:
     """Build a HA-side ActivityEvent for injection into the coordinator.
 
@@ -157,7 +162,7 @@ def make_synthetic_event(
         signal_type=sig_type,
         category=category,
         id_signal=real_id,
-        time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        time=event_time or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         source=_HA_USER,
         verisure_user=verisure_user,
         device=device,
@@ -165,6 +170,10 @@ def make_synthetic_event(
         exceptions=exceptions,
         img=img_flag,
         injected=True,
+        unconfirmed=unconfirmed,
+        auto_forced=auto_forced,
+        rejection_time=rejection_time,
+        unconfirmed_until=unconfirmed_until,
     )
 
 
@@ -198,6 +207,11 @@ async def inject_ha_event(
     exceptions: list[ActivityException] | None = None,
     id_signal: str | None = None,
     signal_type: str | int | None = None,
+    unconfirmed: bool = False,
+    auto_forced: bool = False,
+    rejection_time: str | None = None,
+    event_time: str | None = None,
+    unconfirmed_until: str | None = None,
 ) -> None:
     """Inject a HA-side event into the activity timeline for `installation`.
 
@@ -222,6 +236,11 @@ async def inject_ha_event(
         exceptions=exceptions,
         id_signal=id_signal,
         signal_type=signal_type,
+        unconfirmed=unconfirmed,
+        auto_forced=auto_forced,
+        rejection_time=rejection_time,
+        event_time=event_time,
+        unconfirmed_until=unconfirmed_until,
     )
     coord.inject_event(event)
 

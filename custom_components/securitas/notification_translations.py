@@ -133,6 +133,56 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Force-armed, bypassing sensor exception(s): {sensor_list}."
             ),
         },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Force-arm not confirmed",
+            "message": (
+                "The forced arm command was sent bypassing these open sensor(s), "
+                "but the panel hasn't confirmed it yet:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Force-arm not confirmed, bypassing open sensor(s): {sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Force-arm not confirmed",
+            "message": (
+                "The forced arm command was sent bypassing these sensor exception(s), "
+                "but the panel hasn't confirmed it yet:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Force-arm not confirmed, bypassing sensor exception(s): {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarm not armed",
+            "message": (
+                "The forced arm command was not confirmed and the panel reports the "
+                "alarm is **not armed**. Please try arming again."
+            ),
+            "mobile_message": "Forced arm did not complete. The alarm is not armed.",
+        },
+        "force_arm_partial": {
+            "title": "Verisure: Alarm partly armed",
+            "message": (
+                "The alarm is armed, but not in the full mode you asked for. "
+                "These open sensor(s) were bypassed:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarm partly armed (not full mode), bypassing open sensor(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_partial_exceptions": {
+            "title": "Verisure: Alarm partly armed",
+            "message": (
+                "The alarm is armed, but not in the full mode you asked for. "
+                "These sensor exception(s) were bypassed:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarm partly armed (not full mode), bypassing sensor exception(s): "
+                "{sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Verisure OWA upgrade complete",
             "message": (
@@ -266,6 +316,58 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "La alarma se armó, ignorando estos avisos en sensores:\n{sensor_list}"
             ),
             "mobile_message": ("Armada a la fuerza, ignorando avisos: {sensor_list}."),
+        },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Armado a la fuerza sin confirmar",
+            "message": (
+                "Se envió el armado a la fuerza ignorando estos sensor(es) abierto(s), "
+                "pero el panel aún no lo ha confirmado:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armado a la fuerza sin confirmar, ignorando sensor(es) abierto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Armado a la fuerza sin confirmar",
+            "message": (
+                "Se envió el armado a la fuerza ignorando estos avisos en sensores, "
+                "pero el panel aún no lo ha confirmado:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armado a la fuerza sin confirmar, ignorando avisos: {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarma no armada",
+            "message": (
+                "El comando de armado a la fuerza no se confirmó y el panel indica "
+                "que la alarma **no está armada**. Por favor, intenta armar de nuevo."
+            ),
+            "mobile_message": (
+                "El armado a la fuerza no se completó. La alarma no está armada."
+            ),
+        },
+        "force_arm_partial": {
+            "title": "Verisure: Alarma armada parcialmente",
+            "message": (
+                "La alarma está armada, pero no en el modo completo solicitado. "
+                "Se ignoraron estos sensor(es) abierto(s):\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarma armada parcialmente, ignorando sensor(es) abierto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_partial_exceptions": {
+            "title": "Verisure: Alarma armada parcialmente",
+            "message": (
+                "La alarma está armada, pero no en el modo completo solicitado. "
+                "Se ignoraron estos avisos en sensores:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarma armada parcialmente, ignorando avisos: {sensor_list}."
+            ),
         },
         "migration_complete": {
             "title": "Actualización a Verisure OWA completa",
@@ -407,6 +509,62 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Armée de force, en ignorant les exceptions : {sensor_list}."
             ),
         },
+        "force_arm_unconfirmed": {
+            "title": "Verisure : Armement forcé non confirmé",
+            "message": (
+                "La commande d'armement forcé a été envoyée en ignorant ces "
+                "capteur(s) ouvert(s), mais la centrale ne l'a pas encore "
+                "confirmée :\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armement forcé non confirmé, en ignorant les capteur(s) ouvert(s) : "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure : Armement forcé non confirmé",
+            "message": (
+                "La commande d'armement forcé a été envoyée en ignorant ces "
+                "exceptions de capteur, mais la centrale ne l'a pas encore "
+                "confirmée :\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armement forcé non confirmé, en ignorant les exceptions : "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure : Alarme non armée",
+            "message": (
+                "La commande d'armement forcé n'a pas été confirmée et la centrale "
+                "indique que l'alarme **n'est pas armée**. Veuillez réessayer."
+            ),
+            "mobile_message": (
+                "L'armement forcé n'a pas abouti. L'alarme n'est pas armée."
+            ),
+        },
+        "force_arm_partial": {
+            "title": "Verisure : Alarme partiellement armée",
+            "message": (
+                "L'alarme est armée, mais pas dans le mode complet demandé. "
+                "Ces capteur(s) ouvert(s) ont été ignorés :\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarme partiellement armée, en ignorant les capteur(s) ouvert(s) : "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_partial_exceptions": {
+            "title": "Verisure : Alarme partiellement armée",
+            "message": (
+                "L'alarme est armée, mais pas dans le mode complet demandé. "
+                "Ces exceptions de capteur ont été ignorées :\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarme partiellement armée, en ignorant les exceptions : "
+                "{sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Mise à niveau vers Verisure OWA terminée",
             "message": (
@@ -545,6 +703,60 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Attivato forzatamente, escludendo avvisi: {sensor_list}."
             ),
         },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Attivazione forzata non confermata",
+            "message": (
+                "Il comando di attivazione forzata è stato inviato escludendo "
+                "questi sensore(i) aperto(i), ma la centrale non lo ha ancora "
+                "confermato:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Attivazione forzata non confermata, escludendo sensore(i) "
+                "aperto(i): {sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Attivazione forzata non confermata",
+            "message": (
+                "Il comando di attivazione forzata è stato inviato escludendo "
+                "questi avvisi sensore, ma la centrale non lo ha ancora "
+                "confermato:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Attivazione forzata non confermata, escludendo avvisi: {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Allarme non attivato",
+            "message": (
+                "Il comando di attivazione forzata non è stato confermato e la "
+                "centrale segnala che l'allarme **non è attivato**. Riprova ad attivarlo."
+            ),
+            "mobile_message": (
+                "L'attivazione forzata non è andata a buon fine. L'allarme non è attivato."
+            ),
+        },
+        "force_arm_partial": {
+            "title": "Verisure: Allarme attivato parzialmente",
+            "message": (
+                "L'allarme è attivato, ma non nella modalità completa richiesta. "
+                "Questi sensore(i) aperto(i) sono stati esclusi:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Allarme attivato parzialmente, escludendo sensore(i) aperto(i): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_partial_exceptions": {
+            "title": "Verisure: Allarme attivato parzialmente",
+            "message": (
+                "L'allarme è attivato, ma non nella modalità completa richiesta. "
+                "Questi avvisi sensore sono stati esclusi:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Allarme attivato parzialmente, escludendo avvisi: {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Aggiornamento a Verisure OWA completato",
             "message": (
@@ -678,6 +890,60 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "{sensor_list}"
             ),
             "mobile_message": ("Armado à força, ignorando exceções: {sensor_list}."),
+        },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Armar à força não confirmado",
+            "message": (
+                "O comando para armar à força foi enviado ignorando estes "
+                "sensor(es) aberto(s), mas o painel ainda não confirmou:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armar à força não confirmado, ignorando sensor(es) aberto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Armar à força não confirmado",
+            "message": (
+                "O comando para armar à força foi enviado ignorando estas "
+                "exceções de sensor, mas o painel ainda não confirmou:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armar à força não confirmado, ignorando exceções: {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarme não armado",
+            "message": (
+                "O comando para armar à força não foi confirmado e o painel indica "
+                "que o alarme **não está armado**. Tente armar novamente."
+            ),
+            "mobile_message": (
+                "O comando para armar à força não foi concluído. O alarme não está armado."
+            ),
+        },
+        "force_arm_partial": {
+            "title": "Verisure: Alarme armado parcialmente",
+            "message": (
+                "O alarme está armado, mas não no modo completo pedido. "
+                "Estes sensor(es) aberto(s) foram ignorados:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarme armado parcialmente, ignorando sensor(es) aberto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_partial_exceptions": {
+            "title": "Verisure: Alarme armado parcialmente",
+            "message": (
+                "O alarme está armado, mas não no modo completo pedido. "
+                "Estas exceções de sensor foram ignoradas:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarme armado parcialmente, ignorando exceções: {sensor_list}."
+            ),
         },
         "migration_complete": {
             "title": "Atualização para Verisure OWA concluída",
@@ -816,6 +1082,60 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "Armado à força, desconsiderando exceções: {sensor_list}."
             ),
         },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Armar à força não confirmado",
+            "message": (
+                "O comando para armar à força foi enviado desconsiderando os "
+                "sensor(es) aberto(s), mas o painel ainda não confirmou:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armar à força não confirmado, desconsiderando sensor(es) aberto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Armar à força não confirmado",
+            "message": (
+                "O comando para armar à força foi enviado desconsiderando estas "
+                "exceções de sensor, mas o painel ainda não confirmou:\n"
+                "{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armar à força não confirmado, desconsiderando exceções: {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarme não armado",
+            "message": (
+                "O comando para armar à força não foi confirmado e o painel indica "
+                "que o alarme **não está armado**. Tente armar novamente."
+            ),
+            "mobile_message": (
+                "O comando para armar à força não foi concluído. O alarme não está armado."
+            ),
+        },
+        "force_arm_partial": {
+            "title": "Verisure: Alarme armado parcialmente",
+            "message": (
+                "O alarme está armado, mas não no modo completo solicitado. "
+                "Estes sensor(es) aberto(s) foram desconsiderados:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarme armado parcialmente, desconsiderando sensor(es) aberto(s): "
+                "{sensor_list}."
+            ),
+        },
+        "force_arm_partial_exceptions": {
+            "title": "Verisure: Alarme armado parcialmente",
+            "message": (
+                "O alarme está armado, mas não no modo completo solicitado. "
+                "Estas exceções de sensor foram desconsideradas:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarme armado parcialmente, desconsiderando exceções: {sensor_list}."
+            ),
+        },
         "migration_complete": {
             "title": "Atualização para Verisure OWA concluída",
             "message": (
@@ -947,6 +1267,56 @@ NOTIFICATION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
                 "{sensor_list}"
             ),
             "mobile_message": ("Armada a la força, ignorant avisos: {sensor_list}."),
+        },
+        "force_arm_unconfirmed": {
+            "title": "Verisure: Armat forçat no confirmat",
+            "message": (
+                "S'ha enviat l'armat forçat ignorant aquests sensor(s) obert(s), "
+                "però el panell encara no l'ha confirmat:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armat forçat no confirmat, ignorant sensor(s) obert(s): {sensor_list}."
+            ),
+        },
+        "force_arm_unconfirmed_exceptions": {
+            "title": "Verisure: Armat forçat no confirmat",
+            "message": (
+                "S'ha enviat l'armat forçat ignorant aquests avisos en sensors, "
+                "però el panell encara no l'ha confirmat:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Armat forçat no confirmat, ignorant avisos: {sensor_list}."
+            ),
+        },
+        "force_arm_not_armed": {
+            "title": "Verisure: Alarma no armada",
+            "message": (
+                "L'ordre d'armat forçat no s'ha confirmat i el panell indica que "
+                "l'alarma **no està armada**. Si us plau, torna a provar a armar."
+            ),
+            "mobile_message": (
+                "L'armat forçat no s'ha completat. L'alarma no està armada."
+            ),
+        },
+        "force_arm_partial": {
+            "title": "Verisure: Alarma armada parcialment",
+            "message": (
+                "L'alarma està armada, però no en el mode complet sol·licitat. "
+                "S'han ignorat aquests sensor(s) obert(s):\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarma armada parcialment, ignorant sensor(s) obert(s): {sensor_list}."
+            ),
+        },
+        "force_arm_partial_exceptions": {
+            "title": "Verisure: Alarma armada parcialment",
+            "message": (
+                "L'alarma està armada, però no en el mode complet sol·licitat. "
+                "S'han ignorat aquests avisos en sensors:\n{sensor_list}"
+            ),
+            "mobile_message": (
+                "Alarma armada parcialment, ignorant avisos: {sensor_list}."
+            ),
         },
         "migration_complete": {
             "title": "Actualització a Verisure OWA completa",

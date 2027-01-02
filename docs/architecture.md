@@ -534,12 +534,23 @@ The recorded code becomes unconfirmed (`mark_confirmed_provisional()`) after a c
    a. Persistent notification: lists each open sensor by name, explains how to force-arm
    b. Mobile notification (if notify_group configured): short message with
       Force Arm / Cancel action buttons
-   c. Exception: if an auto-force asked for the prompt to be held back (and
-      the panel allows forcing), a and b are NOT sent now. Instead
-      _schedule_suppressed_prompt_fallback() sends them 15 s later, unless
-      the force has resolved by then (_wipe_force_arm_state() and entity
-      removal cancel the timer), and only if force_arm_notifications is
-      still enabled when it fires
+   c. Server-side auto-force-arm: if CONF_AUTO_FORCE_ARM and
+      auto_force_arm_active are both enabled, allow_forcing is True, and no
+      disarm/partial_disarm is waiting on InstallationOperation
+      (has_disarm_waiters is False) or newer arm on this same panel
+      (press == _arm_presses), set_arm_state() retries once inside the same
+      operation lock with the exception's reference_id and suid (a sibling
+      panel's queued arm waits its turn). On success (or unconfirmed timeout),
+      it fires verisure_owa_arming_exception with auto_forced=True and
+      allow_forcing=False (no _force_context stored), the built-in handler
+      skips auto_forced events, and _notify_force_armed() sends the
+      confirmation (or unconfirmed wording on timeout) when
+      force_arm_notifications is enabled. Forced HTTP 400/404 rejections do
+      not blacklist the plain command in unsupported_commands. If the forced
+      retry fails with VerisureOwaError (or HomeAssistantError), _force_context
+      and the blocking event are restored from the first exception and the
+      activity entry carries its sensors; if it times out,
+      ARMED_WITH_EXCEPTIONS records the bypassed sensors.
 5. If an earlier command of this arm was answered (_last_arm_result), show
    that answer and request a coordinator refresh so the other panels catch
    up; otherwise the state reverts to _last_state
@@ -686,7 +697,7 @@ Set **Built-in force-arm notifications** to off in the integration options (Sett
       event_type: verisure_owa_arming_exception
   conditions:
     - condition: template
-      value_template: "{{ trigger.event.data.mode == 'armed_away' }}"
+      value_template: "{{ trigger.event.data.mode == 'armed_away' and trigger.event.data.allow_forcing and not trigger.event.data.get('auto_forced', false) }}"
   actions:
     - action: verisure_owa.force_arm
       target:
@@ -876,7 +887,7 @@ Both button entities below are now **deprecated thin wrappers** that delegate to
 Two service-registration paths coexist in `__init__.py`:
 
 - `register_service_aliases` (uses `_ALIASED_SERVICES`) — registers each named service under `verisure_owa.<X>` as a thin forwarder to the `securitas.<X>` implementation that `platform.async_register_entity_service` produces. Used for `force_arm` and `force_arm_cancel` only — both pre-date the v5 rebrand and have existing automations against the `securitas.*` form to honour.
-- `register_v5_entity_services` (uses `_V5_ENTITY_SERVICES` + `_register_verisure_owa_entity_service`) — registers each named service **only** under `verisure_owa.<X>`, with a manual entity-id dispatcher that looks up the target entity via `EntityComponent.get_entity(eid)` and calls the named method on it. Used for `refresh_alarm`, `capture_image`, `refresh_activity_log`, `fetch_activity_image`. The manual dispatcher exists because `EntityPlatform.async_register_entity_service` is bound to the integration's DOMAIN (= "securitas") and there's no way to use it directly under a foreign domain. The dispatcher goes through its targets in sorted order and passes the method only the service's own fields, because HA's `remove_entity_service_fields` takes out the target keys. Just before each target runs it sets the call's context on that entity via `entity.async_set_context()`, not all at once up front: HA drops a context older than 5 seconds at the entity's next state write, and an earlier capture can run for longer. `capture_image` also sets `once_per="physical_camera"`: a camera's thumbnail and full image entities share that property, so a target reaching both runs the method on the first in sorted order only, and both get the context, because the thumbnail shows the capture whichever entity ran it. Either gives the same capture and the same activity event.
+- `register_v5_entity_services` (uses `_V5_ENTITY_SERVICES` + `_register_verisure_owa_entity_service`) — registers each named service **only** under `verisure_owa.<X>`, with a manual entity-id dispatcher that looks up the target entity via `EntityComponent.get_entity(eid)`, validates `UnknownUser` and `POLICY_CONTROL` (`Unauthorized`) across every matched target entity before dispatching any group, and calls the named method on it. Used for `refresh_alarm`, `capture_image`, `refresh_activity_log`, `fetch_activity_image`, `set_auto_force_arm`. The manual dispatcher exists because `EntityPlatform.async_register_entity_service` is bound to the integration's DOMAIN (= "securitas") and there's no way to use it directly under a foreign domain. The dispatcher goes through its targets in sorted order and passes the method only the service's own fields, because HA's `remove_entity_service_fields` takes out the target keys. Just before each target runs it sets the call's context on that entity via `entity.async_set_context()`, not all at once up front: HA drops a context older than 5 seconds at the entity's next state write, and an earlier capture can run for longer. `capture_image` also sets `once_per="physical_camera"`: a camera's thumbnail and full image entities share that property, so a target reaching both runs the method on the first in sorted order only, and both get the context, because the thumbnail shows the capture whichever entity ran it. Either gives the same capture and the same activity event.
 
 ## Three-axis alarm model
 
@@ -1318,7 +1329,7 @@ Paths are relative to `custom_components/securitas/`.
 | `discovery.py` | Background discovery of cameras and locks |
 | `config_flow.py` | Config flow (setup + 2FA + reauth/Reconfigure + installation picker) and options flow (settings + mappings) |
 | `card_resources.py` | Helpers that add and remove the cards' Lovelace resources, and the `verisure_owa/deprecated_element` websocket command |
-| `alarm_control_panel/__init__.py` | Platform setup and the alarm entity services (`force_arm`, `force_arm_cancel`, `suppress_arm_exception_prompt`) |
+| `alarm_control_panel/__init__.py` | Platform setup and the alarm entity services (`force_arm`, `force_arm_cancel`; `refresh_alarm` and `set_auto_force_arm` are registered under `verisure_owa.*` in `__init__.py`) |
 | `alarm_control_panel/_base.py` | `BaseVerisureOwaAlarmPanel` -- coordinator integration, arm/disarm, force-arm context, arming-exception notifications, PIN validation |
 | `alarm_control_panel/_panels.py` | The combined panel and the per-axis Interior, Perimeter and Annex sub-panels |
 | `sensor.py` | Sentinel temperature, humidity and air-quality sensors, and the activity log sensor |

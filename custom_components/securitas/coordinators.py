@@ -42,6 +42,7 @@ from .verisure_owa_api.exceptions import (
     is_genuine_auth_failure,
 )
 from .verisure_owa_api.models import (
+    ActivityCategory,
     ActivityEvent,
     AirQuality,
     CameraDevice,
@@ -252,11 +253,17 @@ class InstallationOperation:
         self.kind: OperationKind | None = None
         self.panels: frozenset[object] = frozenset()
         self.mode: str | None = None
+        self._disarm_waiters: int = 0
 
     @property
     def running(self) -> bool:
         """True from ``begin`` until ``end``."""
         return not self._idle.is_set()
+
+    @property
+    def has_disarm_waiters(self) -> bool:
+        """True while a disarm (or partial_disarm) is queued waiting."""
+        return self._disarm_waiters > 0
 
     def begin(
         self, kind: OperationKind, panels: Iterable[object], mode: str | None = None
@@ -276,9 +283,30 @@ class InstallationOperation:
         self.mode = None
         self._idle.set()
 
-    async def wait_idle(self) -> None:
+    async def wait_idle(self, *, disarm: bool = False) -> None:
         """Return once no operation runs."""
-        await self._idle.wait()
+        if disarm:
+            self._disarm_waiters += 1
+        try:
+            await self._idle.wait()
+        finally:
+            if disarm:
+                self._disarm_waiters -= 1
+
+
+ForceArmAlertKind = Literal["unconfirmed", "not_armed", "partial"]
+
+
+@dataclass
+class ForceArmAlert:
+    """Installation-wide record for a pending force-arm outcome notification."""
+
+    target: AlarmState
+    panel: Any
+    bypassed: list[dict[str, Any]]
+    mobile_notified: bool = False
+    kind: ForceArmAlertKind = "unconfirmed"
+    before: AlarmState | None = None
 
 
 class AlarmCoordinator(DataUpdateCoordinator[AlarmStatusData]):
@@ -315,6 +343,9 @@ class AlarmCoordinator(DataUpdateCoordinator[AlarmStatusData]):
         # Also holds back polled codes while it runs: a poll landing then may
         # predate the command's result.
         self.operation = InstallationOperation()
+        # Single installation-wide record for the shared operation_unconfirmed
+        # / force-arm outcome notification across all panels.
+        self.force_arm_alert: ForceArmAlert | None = None
 
     @property
     def confirmed_proto_code(self) -> str | None:
@@ -1025,15 +1056,58 @@ class ActivityCoordinator(DataUpdateCoordinator[ActivityData]):
         self._seen_ids = seen
 
     @staticmethod
+    def _find_best_echo(
+        polled_times: list[tuple[ActivityEvent, datetime | None]],
+        claimed: set[int],
+        category: ActivityCategory,
+        ref_time: datetime,
+        *,
+        window_end: datetime | None = None,
+    ) -> ActivityEvent | None:
+        """Find the nearest unclaimed polled entry of ``category`` within the match window.
+
+        When ``window_end`` is set (for timed-out unconfirmed events), any
+        polled record in ``[ref_time - window, window_end + window]`` qualifies,
+        ranked by distance to that interval.
+        """
+        best: ActivityEvent | None = None
+        best_rank: tuple[timedelta, timedelta] | None = None
+        lower = ref_time - _HA_ECHO_MATCH_WINDOW
+        upper = (window_end or ref_time) + _HA_ECHO_MATCH_WINDOW
+        for cand, cand_time in polled_times:
+            if cand_time is None or id(cand) in claimed or cand.category != category:
+                continue
+            if cand_time < lower or cand_time > upper:
+                continue
+            if window_end is None:
+                dist = abs(cand_time - ref_time)
+                rank = (dist, dist)
+            elif cand_time < ref_time:
+                rank = (ref_time - cand_time, ref_time - cand_time)
+            elif cand_time > window_end:
+                rank = (cand_time - window_end, cand_time - ref_time)
+            else:
+                rank = (timedelta(0), cand_time - ref_time)
+            if best_rank is None or rank < best_rank:
+                best, best_rank = cand, rank
+        return best
+
+    @staticmethod
     def _mark_ha_echoes(
         injected: list[ActivityEvent], polled: list[ActivityEvent]
     ) -> None:
         """Tag polled echoes of HA actions in place via ``duplicate_of``.
 
-        Pairs each injected HA event to at most one polled entry of the same
-        category whose timestamp is within ``_HA_ECHO_MATCH_WINDOW`` (greedy,
-        nearest-in-time first), so two HA actions and their two echoes don't
-        cross-match. Only injectable categories are considered.
+        Pass 1 pairs each injected HA event to at most one polled entry of the
+        same category whose timestamp is within ``_HA_ECHO_MATCH_WINDOW``
+        (or ``[inj.time - window, unconfirmed_until + window]`` for unconfirmed
+        timed-out commands).
+
+        Pass 2 folds the panel's earlier ``ARMING_FAILED`` rejection echo
+        (5801/5802) under an auto-forced ``ARMED_WITH_EXCEPTIONS`` or
+        ``ARMING_FAILED`` event, matching against ``rejection_time`` (falling
+        back to ``inj.time``) so slow retries or double rejections don't emit
+        a misleading failure event.
         """
         injected_times = [
             (inj, _parse_panel_time(inj.time))
@@ -1046,20 +1120,33 @@ class ActivityCoordinator(DataUpdateCoordinator[ActivityData]):
         for inj, inj_time in injected_times:
             if inj_time is None:
                 continue
-            best: ActivityEvent | None = None
-            best_delta: timedelta | None = None
-            for cand, cand_time in polled_times:
-                if (
-                    cand_time is None
-                    or id(cand) in claimed
-                    or cand.category != inj.category
-                ):
-                    continue
-                delta = abs(cand_time - inj_time)
-                if delta <= _HA_ECHO_MATCH_WINDOW and (
-                    best_delta is None or delta < best_delta
-                ):
-                    best, best_delta = cand, delta
+            window_end: datetime | None = None
+            if inj.unconfirmed:
+                parsed_end = _parse_panel_time(inj.unconfirmed_until)
+                if parsed_end is not None and parsed_end >= inj_time:
+                    window_end = parsed_end
+            best = ActivityCoordinator._find_best_echo(
+                polled_times, claimed, inj.category, inj_time, window_end=window_end
+            )
+            if best is not None:
+                best.duplicate_of = inj.id_signal
+                claimed.add(id(best))
+        for inj, inj_time in injected_times:
+            if not (
+                inj.auto_forced
+                and inj.category
+                in (
+                    ActivityCategory.ARMED_WITH_EXCEPTIONS,
+                    ActivityCategory.ARMING_FAILED,
+                )
+            ):
+                continue
+            ref_time = _parse_panel_time(inj.rejection_time) or inj_time
+            if ref_time is None:
+                continue
+            best = ActivityCoordinator._find_best_echo(
+                polled_times, claimed, ActivityCategory.ARMING_FAILED, ref_time
+            )
             if best is not None:
                 best.duplicate_of = inj.id_signal
                 claimed.add(id(best))

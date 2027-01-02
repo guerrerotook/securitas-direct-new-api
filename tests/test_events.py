@@ -314,6 +314,19 @@ class TestMakeSyntheticEvent:
         )
         assert ev.injected is True
         assert ev.model_dump()["injected"] is True
+        assert ev.unconfirmed is False
+        assert ev.model_dump()["unconfirmed"] is False
+
+    def test_synthetic_event_unconfirmed_flag(self):
+        """Unconfirmed synthetic events expose unconfirmed=True in model_dump."""
+        ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            verisure_user="x",
+            unconfirmed=True,
+        )
+        assert ev.unconfirmed is True
+        assert ev.model_dump()["unconfirmed"] is True
 
     def test_image_request_with_real_id_signal_sets_img_flag(self):
         """An injected IMAGE_REQUEST with a real server id_signal must set
@@ -491,3 +504,101 @@ class TestInjectHaEvent:
         injected = coord.inject_event.call_args[0][0]
         assert injected.device_name == "Cucina"
         assert injected.exceptions == excs
+
+    @pytest.mark.asyncio
+    async def test_synthetic_event_auto_forced_and_rejection_time(self):
+        """auto_forced and rejection_time default off and propagate through inject_ha_event."""
+        default_ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions",
+            verisure_user="Home Assistant",
+        )
+        assert default_ev.auto_forced is False
+        assert default_ev.rejection_time is None
+
+        explicit_ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions",
+            verisure_user="Home Assistant",
+            auto_forced=True,
+            rejection_time="2026-05-21 17:05:00",
+        )
+        assert explicit_ev.auto_forced is True
+        assert explicit_ev.rejection_time == "2026-05-21 17:05:00"
+
+        installation = _make_test_installation()
+        coord = MagicMock(spec=ActivityCoordinator)
+        hass = _hass_with_activity_coord(installation, coord)
+
+        await inject_ha_event(
+            hass,
+            installation,
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions",
+            auto_forced=True,
+            rejection_time="2026-05-21 17:05:00",
+        )
+
+        injected = coord.inject_event.call_args[0][0]
+        assert injected.auto_forced is True
+        assert injected.rejection_time == "2026-05-21 17:05:00"
+
+    @pytest.mark.asyncio
+    async def test_synthetic_event_explicit_event_time(self):
+        """event_time overrides the generated timestamp on both factory and inject_ha_event."""
+        ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            verisure_user="Home Assistant",
+            event_time="2026-05-21 17:05:01",
+        )
+        assert ev.time == "2026-05-21 17:05:01"
+
+        installation = _make_test_installation()
+        coord = MagicMock(spec=ActivityCoordinator)
+        hass = _hass_with_activity_coord(installation, coord)
+
+        await inject_ha_event(
+            hass,
+            installation,
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            event_time="2026-05-21 17:05:01",
+        )
+        assert coord.inject_event.call_args[0][0].time == "2026-05-21 17:05:01"
+
+    @pytest.mark.asyncio
+    async def test_synthetic_event_unconfirmed_until(self):
+        """unconfirmed_until defaults to None and propagates through inject_ha_event."""
+        default_ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            verisure_user="Home Assistant",
+        )
+        assert default_ev.unconfirmed_until is None
+
+        ev = make_synthetic_event(
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            verisure_user="Home Assistant",
+            unconfirmed=True,
+            unconfirmed_until="2026-05-21 17:07:00",
+        )
+        assert ev.unconfirmed_until == "2026-05-21 17:07:00"
+
+        installation = _make_test_installation()
+        coord = MagicMock(spec=ActivityCoordinator)
+        hass = _hass_with_activity_coord(installation, coord)
+
+        await inject_ha_event(
+            hass,
+            installation,
+            category=ActivityCategory.ARMED_WITH_EXCEPTIONS,
+            alias="Armed with exceptions (unconfirmed)",
+            unconfirmed=True,
+            unconfirmed_until="2026-05-21 17:07:00",
+        )
+        assert (
+            coord.inject_event.call_args[0][0].unconfirmed_until
+            == "2026-05-21 17:07:00"
+        )

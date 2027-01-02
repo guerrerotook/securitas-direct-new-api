@@ -10,7 +10,7 @@ import { formatTranslation } from "./verisure-owa-card-utils.js?v=40267799-5.13.
 import {
   ARM_EXCEPTION_TRANSLATIONS,
   notifyActionFailure,
-} from "./verisure-owa-arm-exception.js?v=c274630d-5.13.0";
+} from "./verisure-owa-arm-exception.js?v=bb3c388b-5.13.0";
 
 // ── AlarmControlPanelEntityFeature bitmask values ────────────────────────────
 export const FEATURE = {
@@ -32,7 +32,7 @@ export const TRANSLATIONS = {
     unavailable: "Unavailable", unknown: "Unknown",
     arm_away: "Arm Away", arm_home: "Arm Home", arm_night: "Arm Night",
     arm_vacation: "Arm Vacation", arm_custom: "Arm Custom", disarm: "Disarm",
-    auto_force_arm: "Automatically force-arm past open sensors",
+    auto_force_arm: "Automatically force-arm past sensor exceptions",
     enter_pin: "Enter PIN to {action}", enter_code: "Enter code to {action}",
     code: "Code", confirm: "Confirm",
     refresh: "Refresh status",
@@ -78,7 +78,7 @@ export const TRANSLATIONS = {
     unavailable: "No disponible", unknown: "Desconocido",
     arm_away: "Armar fuera", arm_home: "Armar casa", arm_night: "Armar noche",
     arm_vacation: "Armar vacaciones", arm_custom: "Armar personalizado", disarm: "Desarmar",
-    auto_force_arm: "Forzar armado autom\u00e1ticamente con sensores abiertos",
+    auto_force_arm: "Forzar armado autom\u00e1ticamente ante avisos de sensores",
     enter_pin: "Introduzca PIN para {action}", enter_code: "Introduzca c\u00f3digo para {action}",
     code: "C\u00f3digo", confirm: "Confirmar",
     refresh: "Actualizar estado",
@@ -124,7 +124,7 @@ export const TRANSLATIONS = {
     unavailable: "Indisponible", unknown: "Inconnu",
     arm_away: "Armer absent", arm_home: "Armer domicile", arm_night: "Armer nuit",
     arm_vacation: "Armer vacances", arm_custom: "Armer personnalis\u00e9", disarm: "D\u00e9sarmer",
-    auto_force_arm: "Forcer l\u2019armement automatiquement malgr\u00e9 les capteurs ouverts",
+    auto_force_arm: "Forcer l\u2019armement automatiquement malgr\u00e9 les exceptions de capteur",
     enter_pin: "Entrez le PIN pour {action}", enter_code: "Entrez le code pour {action}",
     code: "Code", confirm: "Confirmer",
     refresh: "Actualiser le statut",
@@ -170,7 +170,7 @@ export const TRANSLATIONS = {
     unavailable: "Non disponibile", unknown: "Sconosciuto",
     arm_away: "Arma fuori", arm_home: "Arma casa", arm_night: "Arma notte",
     arm_vacation: "Arma vacanza", arm_custom: "Arma personalizzato", disarm: "Disarma",
-    auto_force_arm: "Forza l\u2019armamento automaticamente con sensori aperti",
+    auto_force_arm: "Forza l\u2019attivazione automaticamente con avvisi sensore",
     enter_pin: "Inserisci PIN per {action}", enter_code: "Inserisci codice per {action}",
     code: "Codice", confirm: "Conferma",
     refresh: "Aggiorna stato",
@@ -216,7 +216,7 @@ export const TRANSLATIONS = {
     unavailable: "Indispon\u00edvel", unknown: "Desconhecido",
     arm_away: "Armar aus\u00eancia", arm_home: "Armar casa", arm_night: "Armar noite",
     arm_vacation: "Armar f\u00e9rias", arm_custom: "Armar personalizado", disarm: "Desarmar",
-    auto_force_arm: "For\u00e7ar armamento automaticamente com sensores abertos",
+    auto_force_arm: "For\u00e7ar armamento automaticamente perante exce\u00e7\u00f5es de sensor",
     enter_pin: "Introduza PIN para {action}", enter_code: "Introduza c\u00f3digo para {action}",
     code: "C\u00f3digo", confirm: "Confirmar",
     refresh: "Atualizar estado",

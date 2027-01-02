@@ -190,10 +190,10 @@ describe("ha-alarm-dom", () => {
   it("autoForceCalls keeps only the auto-force services, in order", () => {
     const callService = vi.fn();
     callService("alarm_control_panel", "alarm_arm_away", {});
-    callService("securitas", "suppress_arm_exception_prompt", {});
+    callService("verisure_owa", "set_auto_force_arm", { enabled: true });
     callService("securitas", "refresh", {});
-    callService("securitas", "force_arm", {});
+    callService("verisure_owa", "force_arm", {});
 
-    expect(autoForceCalls(callService)).toEqual(["suppress_arm_exception_prompt", "force_arm"]);
+    expect(autoForceCalls(callService)).toEqual(["set_auto_force_arm", "force_arm"]);
   });
 });

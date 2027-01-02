@@ -210,6 +210,20 @@ class ActivityEvent(_NullSafeBase):
     # arm/disarm injected at the moment HA issued the command).  Polled
     # entries from the panel default to False.
     injected: bool = False
+    # True when an injected command was accepted by the panel but timed out
+    # before confirmation (e.g. an unconfirmed auto-forced arm).
+    unconfirmed: bool = False
+    # True when an injected ARMED_WITH_EXCEPTIONS entry was produced by
+    # server-side auto-force-arm so the coordinator can also fold the panel's
+    # earlier ARMING_FAILED rejection echo under it.
+    auto_forced: bool = False
+    # Timestamp (YYYY-MM-DD HH:MM:SS) of the initial ArmingExceptionError
+    # before the auto-force retry, used to pair slow retries (>15s) with the
+    # panel's earlier ARMING_FAILED record.
+    rejection_time: str | None = None
+    # Upper bound (YYYY-MM-DD HH:MM:SS) when an unconfirmed command timed out,
+    # widening the echo match window across the full poll timeout.
+    unconfirmed_until: str | None = None
     # When set, this polled (panel) entry is a probable duplicate of the
     # injected HA event whose ``id_signal`` this holds — i.e. the panel's own
     # echo of an action HA issued, matched by category + timestamp proximity.

@@ -38,6 +38,7 @@ from ..verisure_owa_api.command_resolver import (
     InteriorMode,
     PerimeterMode,
 )
+from ..verisure_owa_api.exceptions import OperationTimeoutError
 from ._base import (
     BaseVerisureOwaAlarmPanel,
     _modelled_state,
@@ -121,7 +122,7 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
         if not circuits:
             return None
         try:
-            await self._wait_until_idle()
+            await self._wait_until_idle(disarm=True)
         except HomeAssistantError:
             return False
         # target stays None when the state is unreadable or unconfirmed; the
@@ -152,8 +153,19 @@ class CombinedVerisureOwaAlarmPanel(BaseVerisureOwaAlarmPanel):
                 result = await self._disarm_circuits_unconditional(set(circuits))
             for entity in affected:
                 entity.update_status_alarm(result)
+            self._finish_force_arm_alert_after_command(  # type: ignore[attr-defined]
+                result.protom_response, axes=frozenset(circuits)
+            )
             ok = True
         except (VerisureOwaError, HomeAssistantError) as err:
+            if isinstance(err, OperationTimeoutError):
+                alert = self._get_force_arm_alert()  # type: ignore[attr-defined]
+                if alert is not None and self._axes_cover_alert(  # type: ignore[attr-defined]
+                    frozenset(circuits), alert
+                ):
+                    self._dismiss_force_arm_alert(  # type: ignore[attr-defined]
+                        dismiss_persistent=True, clear_provisional=True
+                    )
             # VerisureOwaError includes OperationTimeoutError (command accepted
             # but the confirmation poll didn't resolve): it is rolled back in
             # the `finally` below — unlike the user-facing arm/disarm paths,
@@ -328,7 +340,7 @@ class _AxisSubPanelMixin:
         # Reconcile any provisional (accepted-but-unconfirmed) arm/disarm.
         # The base _update_from_coordinator does this, but this override
         # replaces it — so call it here too or sub-panels never clear. (#508)
-        self._reconcile_provisional()  # type: ignore[attr-defined]
+        self._reconcile_provisional(proto_code)  # type: ignore[attr-defined]
         if proto_code not in PROTO_TO_ALARM_STATE:
             return
         joint = self.coordinator.alarm_state  # type: ignore[attr-defined]
@@ -349,6 +361,32 @@ class _AxisSubPanelMixin:
             self.coordinator.alarm_state,  # type: ignore[attr-defined]
         )
         self._state = self._extract_state(joint)  # type: ignore[attr-defined]
+
+    def _alert_axes(self, target: AlarmState) -> frozenset[str]:
+        """A sub-panel's force-arm alert covers only its own axis."""
+        del target
+        return frozenset({self._AXIS})
+
+    def _command_axes(self) -> frozenset[str]:
+        """A sub-panel's command covers only its own axis."""
+        return frozenset({self._AXIS})
+
+    def _classify_target_in(
+        self,
+        target: AlarmState,
+        reported: AlarmState,
+        before: AlarmState | None = None,
+    ) -> str:
+        """Classify whether this sub-panel's own axis reached ``target``."""
+        field, off, _armed = _AXIS_FIELDS[self._AXIS]
+        got = getattr(reported, field)
+        want = getattr(target, field)
+        if got == want:
+            return "armed"
+        prev = None if before is None else getattr(before, field)
+        if got != off and (prev is None or got != prev):
+            return "partial"
+        return "not_armed"
 
     def _show_state_check_answer(self, status: OperationStatus) -> None:
         """Keep the display when the answer is a code we don't model, as a
