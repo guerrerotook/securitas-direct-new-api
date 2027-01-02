@@ -23,22 +23,25 @@
 ## Code Quality
 
 - Run `bash bin/install-hooks.sh` once per clone/worktree. The committed
-    `.githooks/pre-push` mirrors CI: ruff format + lint, pyright, translation
-    drift (`scripts/check_translations.py`), docs drift (`scripts/check_docs.py`
-    — adding, removing or renaming a module or service without touching
-    README/docs blocks the push), then the unit tests
-    (`pytest tests/ -m "not integration"`), the card import stamps
+    `.githooks/pre-push` runs only the fast checks that the branch's changes call for:
+    ruff format + lint, pyright, translation drift
+    (`scripts/check_translations.py`), docs drift (`scripts/check_docs.py` —
+    adding, removing or renaming a module or service without touching
+    README/docs blocks the push), the card import stamps
     (`python3 scripts/stamp_card_imports.py --check`) when anything under
     `custom_components/securitas/www/`,
     `custom_components/securitas/manifest.json` or
     `scripts/stamp_card_imports.py` changed, and, when the card
-    changed, `npm run lint` and `npm test`. Bypass in an emergency with
-    `git push --no-verify`.
+    changed, `npm run lint`. Bypass in an emergency with `git push --no-verify`.
+- The hook runs no tests; CI does. While working, run the tests for what you
+    changed; don't run a whole suite just because a branch is ready.
 - After editing a card module, re-stamp the imports with
     `python3 scripts/stamp_card_imports.py` and restart HA to serve the new
     entry-point URLs.
-- CI additionally runs pylint, the integration suite (`-m integration`) on the
-    stable, beta, dev and minimum HA channels, and a combined 90% coverage gate.
+- CI runs pylint, the unit and integration (`-m integration`) suites on the
+    stable, beta, dev and minimum HA channels, and a combined 90% coverage gate,
+    except on a docs-only PR. The card's lint and tests run when the card, its
+    tests or the JavaScript tooling change.
 - Before creating a PR run `ruff check .`, `ruff format .` and
     `pyright custom_components/`. Pyright needs Home Assistant 2026.10 or
     newer installed (a beta counts): from 2026.10, HA's type hints use the
